@@ -1,35 +1,50 @@
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import { LayoutGroup, MotionConfig } from 'framer-motion';
 import {
   AlertCircle,
   ArrowRight,
+  Check,
   FolderKanban,
+  Link2,
   LogOut,
   Plus,
+  Settings,
   Users,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import { ActionToast } from './components/ActionToast';
 import { ActivityView } from './components/ActivityView';
 import { Avatar } from './components/Avatar';
 import { BoardColumn } from './components/BoardColumn';
+import { BoardProgressBar } from './components/BoardProgressBar';
+import { BoardSettingsDrawer } from './components/BoardSettingsDrawer';
 import { BoardSwitcherModal } from './components/BoardSwitcherModal';
+import { ExportMenu } from './components/ExportMenu';
 import { FilterBar } from './components/FilterBar';
+import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
+import { ListView } from './components/ListView';
 import { MembersView } from './components/MembersView';
 import { ShareModal } from './components/ShareModal';
 import { TaskDetailDrawer } from './components/TaskDetailDrawer';
 import { TopBar, type AppView } from './components/TopBar';
 import {
+  addTaskCommentInFirestore,
   commitReorderInFirestore,
   createBoardInFirestore,
   createTaskInFirestore,
+  deleteBoardInFirestore,
+  deleteTaskCommentInFirestore,
   deleteTaskInFirestore,
   fetchBoard,
   fetchBoardMember,
   joinOpenBoard,
   removeBoardMember,
+  setTaskArchivedInFirestore,
   subscribeBoard,
   subscribeBoardActivity,
   subscribeBoardMembers,
   subscribeBoardTasks,
+  subscribeTaskComments,
   subscribeUserBoardRefs,
   syncPrivateUserInfo,
   updateBoardSettings,
@@ -49,36 +64,63 @@ import type {
   BoardRef,
   BoardTask,
   LinkAccess,
+  SortMode,
+  SubtaskItem,
   TaskCategory,
+  TaskComment,
   TaskFilterState,
   TaskPriority,
   TaskStatus,
 } from './types/board';
 import { BOARD_COLUMNS, FIELD_LIMITS } from './types/board';
+import { triggerBoardExport, type ExportFormat } from './utils/boardExport';
+import {
+  applyThemeToDocument,
+  formatTaskClipboardText,
+  persistTheme,
+  readStoredTheme,
+  shouldIgnoreGlobalShortcut,
+  type BoardTheme,
+} from './utils/theme';
 import {
   STATUS_LABELS,
   buildShareUrl,
   computeReorder,
   createSafeId,
+  duplicateTaskDraft,
   filterTasks,
+  getArchivedTasks,
+  getBoardProgress,
   getNextPositionForColumn,
   getUniqueAssignees,
   groupTasksByStatus,
   hasActiveFilters,
   readBoardIdFromSearch,
+  readViewStateFromSearch,
+  sortTasks,
   validateBoardTitle,
 } from './utils/boardLogic';
 import {
   DEMO_BOARD_ID,
   createDemoActivity,
   createDemoBoard,
+  createDemoComments,
   createDemoMembers,
   createDemoTasks,
 } from './utils/demoData';
 
-type BoardLoadStatus = 'idle' | 'loading' | 'ready' | 'needs_join' | 'restricted' | 'not_found' | 'no_boards';
+type BoardLoadStatus =
+  | 'idle'
+  | 'loading'
+  | 'ready'
+  | 'needs_join'
+  | 'restricted'
+  | 'not_found'
+  | 'no_boards';
 
 export default function App() {
+  const initialViewState = useMemo(() => readViewStateFromSearch(window.location.search), []);
+
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -101,6 +143,8 @@ export default function App() {
   const [cloudMembers, setCloudMembers] = useState<BoardMember[]>([]);
   const [cloudTasks, setCloudTasks] = useState<BoardTask[]>([]);
   const [cloudActivity, setCloudActivity] = useState<BoardActivity[]>([]);
+  const [cloudComments, setCloudComments] = useState<TaskComment[]>([]);
+  const [commentsLoading, setCommentsLoading] = useState(false);
   const [activityLoading, setActivityLoading] = useState(false);
 
   // First-board onboarding form
@@ -112,26 +156,50 @@ export default function App() {
   const [previewBoard, setPreviewBoard] = useState<Board>(() => createDemoBoard());
   const [previewMembers] = useState<BoardMember[]>(() => createDemoMembers());
   const [previewTasks, setPreviewTasks] = useState<BoardTask[]>(() => createDemoTasks());
+  const [previewComments, setPreviewComments] = useState<Record<string, TaskComment[]>>(() =>
+    createDemoComments()
+  );
   const [previewActivity, setPreviewActivity] = useState<BoardActivity[]>(() =>
     createDemoActivity()
   );
 
-  // UI controls
-  const [filters, setFilters] = useState<TaskFilterState>({
-    search: '',
-    quickFilter: 'all',
-    category: 'all',
-    assignee: 'all',
-  });
+  // UI controls (initialized from URL params!)
+  const [filters, setFilters] = useState<TaskFilterState>(initialViewState.filters);
+  const [sortMode, setSortMode] = useState<SortMode>(initialViewState.sortMode);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [boardsModalOpen, setBoardsModalOpen] = useState(false);
+  const [theme, setTheme] = useState<BoardTheme>(() => readStoredTheme());
+  const [copiedTask, setCopiedTask] = useState<BoardTask | null>(null);
+  const [focusedColumn, setFocusedColumn] = useState<TaskStatus | null>(null);
+  const [composerSignals, setComposerSignals] = useState<Record<TaskStatus, number>>({
+    todo: 0,
+    in_progress: 0,
+    done: 0,
+  });
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [boardLinkCopied, setBoardLinkCopied] = useState(false);
+  const toastTimerRef = useRef<number | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   // Drag state
   const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
   const [dragOverColumn, setDragOverColumn] = useState<TaskStatus | null>(null);
   const [dropTargetTaskId, setDropTargetTaskId] = useState<string | null>(null);
   const draggedTaskRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    applyThemeToDocument(theme);
+    persistTheme(theme);
+  }, [theme]);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   const isPreviewMode = !user;
 
@@ -154,6 +222,7 @@ export default function App() {
         setCloudMembers([]);
         setCloudTasks([]);
         setCloudActivity([]);
+        setCloudComments([]);
         setBoardLoadStatus('idle');
       }
     });
@@ -182,30 +251,48 @@ export default function App() {
     return unsub;
   }, [authReady, userUid]);
 
-  // Keep URL query param synced with active authenticated board
-  const syncUrlBoardParam = useCallback((boardId: string | null) => {
-    const url = new URL(window.location.href);
-    if (boardId) {
-      url.searchParams.set('board', boardId);
-    } else {
-      url.searchParams.delete('board');
-    }
-    window.history.replaceState({}, '', url.toString());
-  }, []);
+  // Keep URL query params synced with active board, filters, and sort mode
+  const syncUrlParams = useCallback(
+    (boardId: string | null, nextFilters: TaskFilterState, nextSort: SortMode) => {
+      const url = new URL(window.location.href);
+      if (boardId) url.searchParams.set('board', boardId);
+      else url.searchParams.delete('board');
+
+      if (nextFilters.search.trim()) url.searchParams.set('q', nextFilters.search.trim().slice(0, 80));
+      else url.searchParams.delete('q');
+
+      if (nextFilters.quickFilter !== 'all') url.searchParams.set('qf', nextFilters.quickFilter);
+      else url.searchParams.delete('qf');
+
+      if (nextFilters.category !== 'all') url.searchParams.set('cat', nextFilters.category);
+      else url.searchParams.delete('cat');
+
+      if (nextFilters.assignee !== 'all') url.searchParams.set('asg', nextFilters.assignee.slice(0, 80));
+      else url.searchParams.delete('asg');
+
+      if (nextSort !== 'manual') url.searchParams.set('sort', nextSort);
+      else url.searchParams.delete('sort');
+
+      window.history.replaceState({}, '', url.toString());
+    },
+    []
+  );
+
+  useEffect(() => {
+    syncUrlParams(isPreviewMode ? readBoardIdFromSearch(window.location.search) : requestedBoardId, filters, sortMode);
+  }, [isPreviewMode, requestedBoardId, filters, sortMode, syncUrlParams]);
 
   // Select default board when authenticated and no explicit ?board= param is set
   useEffect(() => {
     if (!user || !boardRefsLoaded) return;
     if (requestedBoardId) return;
     if (boardRefs.length > 0) {
-      const firstId = boardRefs[0].boardId;
-      setRequestedBoardId(firstId);
-      syncUrlBoardParam(firstId);
+      setRequestedBoardId(boardRefs[0].boardId);
     } else {
       setBoardLoadStatus('no_boards');
       setCloudBoard(null);
     }
-  }, [user, boardRefsLoaded, requestedBoardId, boardRefs, syncUrlBoardParam]);
+  }, [user, boardRefsLoaded, requestedBoardId, boardRefs]);
 
   // Load and subscribe to active board in Firestore
   useEffect(() => {
@@ -313,8 +400,6 @@ export default function App() {
         if (cancelled) return;
         if (isQuotaExceededError(err)) {
           setBannerError('Daily Firestore quota reached. Usage resets at midnight Pacific.');
-        } else if (isPermissionDeniedError(err)) {
-          setBoardLoadStatus('restricted');
         } else {
           setBannerError('Unable to load this board right now. Please try again.');
         }
@@ -330,6 +415,30 @@ export default function App() {
     };
   }, [authReady, user, requestedBoardId]);
 
+  // Live comments listener only when a task drawer is open in cloud mode
+  const cloudBoardId = cloudBoard?.id ?? null;
+  useEffect(() => {
+    if (isPreviewMode || !userUid || !cloudBoardId || !selectedTaskId) {
+      setCloudComments([]);
+      setCommentsLoading(false);
+      return;
+    }
+    setCommentsLoading(true);
+    const unsub = subscribeTaskComments(
+      cloudBoardId,
+      selectedTaskId,
+      (items) => {
+        setCloudComments(items);
+        setCommentsLoading(false);
+      },
+      (err) => {
+        console.error('Comments listener error:', err);
+        setCommentsLoading(false);
+      }
+    );
+    return unsub;
+  }, [isPreviewMode, userUid, cloudBoardId, selectedTaskId]);
+
   const activeBoard = isPreviewMode ? previewBoard : cloudBoard;
   const activeMembers = isPreviewMode ? previewMembers : cloudMembers;
   const activeTasks = isPreviewMode ? previewTasks : cloudTasks;
@@ -344,22 +453,43 @@ export default function App() {
 
   const currentActorUid = user ? user.uid : 'demo_owner';
 
-  const filteredTasks = useMemo(
-    () => filterTasks(activeTasks, filters, currentActorUid, currentActorName),
-    [activeTasks, filters, currentActorUid, currentActorName]
+  const nonArchivedTasks = useMemo(
+    () => activeTasks.filter((t) => !t.archived),
+    [activeTasks]
+  );
+  const archivedTasks = useMemo(() => getArchivedTasks(activeTasks), [activeTasks]);
+  const progress = useMemo(() => getBoardProgress(activeTasks), [activeTasks]);
+
+  const filteredActiveTasks = useMemo(
+    () => filterTasks(nonArchivedTasks, filters, currentActorUid, currentActorName),
+    [nonArchivedTasks, filters, currentActorUid, currentActorName]
   );
 
-  const groupedTasks = useMemo(() => groupTasksByStatus(filteredTasks), [filteredTasks]);
+  const groupedTasks = useMemo(
+    () => groupTasksByStatus(filteredActiveTasks, sortMode),
+    [filteredActiveTasks, sortMode]
+  );
+
+  const sortedListTasks = useMemo(
+    () => sortTasks(filteredActiveTasks, sortMode),
+    [filteredActiveTasks, sortMode]
+  );
+
   const assignees = useMemo(() => getUniqueAssignees(activeTasks), [activeTasks]);
   const selectedTask = useMemo(
     () => activeTasks.find((t) => t.id === selectedTaskId) ?? null,
     [activeTasks, selectedTaskId]
   );
+  const activeComments = selectedTask
+    ? isPreviewMode
+      ? previewComments[selectedTask.id] ?? []
+      : cloudComments
+    : [];
 
   const shareUrl = useMemo(() => {
     const boardId = activeBoard?.id ?? DEMO_BOARD_ID;
-    return buildShareUrl(window.location.origin, window.location.pathname, boardId);
-  }, [activeBoard?.id]);
+    return buildShareUrl(window.location.origin, window.location.pathname, boardId, filters, sortMode);
+  }, [activeBoard?.id, filters, sortMode]);
 
   // Auth actions
   const handleSignIn = async () => {
@@ -379,7 +509,6 @@ export default function App() {
     try {
       await signOut(auth);
       setRequestedBoardId(null);
-      syncUrlBoardParam(null);
       setActiveView('board');
       setSelectedTaskId(null);
     } catch {
@@ -387,7 +516,7 @@ export default function App() {
     }
   };
 
-  // Create board
+  // Board management
   const handleCreateBoard = async (input: {
     title: string;
     description: string;
@@ -397,7 +526,6 @@ export default function App() {
     if (!user) return;
     const boardId = await createBoardInFirestore(user, input);
     setRequestedBoardId(boardId);
-    syncUrlBoardParam(boardId);
     setActiveView('board');
   };
 
@@ -430,18 +558,68 @@ export default function App() {
     setBannerError(null);
     try {
       await joinOpenBoard(user, pendingJoinBoard);
-      // Force reload effect by re-triggering via key state? Simply re-fetch & subscribe
       const boardId = pendingJoinBoard.id;
       setPendingJoinBoard(null);
       setRequestedBoardId(null);
       window.setTimeout(() => {
         setRequestedBoardId(boardId);
-        syncUrlBoardParam(boardId);
       }, 0);
     } catch {
       setBannerError('Could not join this board. Link sharing may have been restricted.');
     } finally {
       setJoiningBoard(false);
+    }
+  };
+
+  const handleSaveBoardSettings = async (updates: {
+    title: string;
+    description: string;
+    wipLimit: number;
+    linkAccess: LinkAccess;
+  }) => {
+    if (isPreviewMode) {
+      setPreviewBoard((prev) => ({ ...prev, ...updates, updatedAt: Date.now() }));
+      return;
+    }
+    if (!user || !cloudBoard || !isOwner) return;
+    await updateBoardSettings(cloudBoard.id, user.uid, updates);
+  };
+
+  const handleDeleteBoard = async () => {
+    if (isPreviewMode || !user || !cloudBoard || !isOwner) return;
+    await deleteBoardInFirestore(cloudBoard.id, user.uid);
+    setSelectedTaskId(null);
+    setRequestedBoardId(null);
+    setActiveView('board');
+  };
+
+  const handleExportBoard = (format: ExportFormat) => {
+    if (!activeBoard) return;
+    triggerBoardExport(activeBoard, activeTasks, format);
+  };
+
+  const handleUpdateLinkAccess = async (access: LinkAccess) => {
+    if (isPreviewMode) {
+      setPreviewBoard((prev) => ({ ...prev, linkAccess: access, updatedAt: Date.now() }));
+      return;
+    }
+    if (!user || !cloudBoard || !isOwner) return;
+    try {
+      await updateBoardSettings(cloudBoard.id, user.uid, { linkAccess: access });
+    } catch {
+      setBannerError('Could not update sharing settings.');
+    }
+  };
+
+  const handleRemoveMember = async (memberUid: string) => {
+    if (isPreviewMode || !user || !cloudBoard) return;
+    try {
+      await removeBoardMember(cloudBoard.id, memberUid);
+      if (memberUid === user.uid) {
+        setRequestedBoardId(null);
+      }
+    } catch {
+      setBannerError('Could not remove member from board.');
     }
   };
 
@@ -490,6 +668,10 @@ export default function App() {
         assigneeName: currentActorName,
         dueDate: '',
         position,
+        blocked: false,
+        blockedReason: '',
+        archived: false,
+        subtasks: [],
         createdBy: currentActorUid,
         updatedBy: currentActorUid,
         updatedByName: currentActorName,
@@ -573,10 +755,6 @@ export default function App() {
     }
   };
 
-  const handleQuickMove = (taskId: string, targetStatus: TaskStatus) => {
-    void handleMoveTask(taskId, targetStatus);
-  };
-
   const handleSaveTaskDetail = async (
     task: BoardTask,
     updates: {
@@ -588,6 +766,10 @@ export default function App() {
       assigneeUid: string;
       assigneeName: string;
       dueDate: string;
+      blocked: boolean;
+      blockedReason: string;
+      archived: boolean;
+      subtasks: SubtaskItem[];
     }
   ) => {
     const nextPosition =
@@ -616,7 +798,9 @@ export default function App() {
         updates.status !== task.status ? 'moved' : 'updated',
         updates.status !== task.status
           ? `Moved from ${STATUS_LABELS[task.status]} to ${STATUS_LABELS[updates.status]}`
-          : 'Updated task details'
+          : updates.blocked
+            ? 'Updated details (marked blocked)'
+            : 'Updated task details'
       );
       return;
     }
@@ -634,6 +818,280 @@ export default function App() {
           : 'Could not save task changes. Please try again.'
       );
       throw err;
+    }
+  };
+
+  const handleDuplicateTask = async (task: BoardTask) => {
+    const position = getNextPositionForColumn(activeTasks, task.status);
+    if (isPreviewMode) {
+      const dup = duplicateTaskDraft(
+        task,
+        createSafeId('tsk'),
+        currentActorUid,
+        currentActorName,
+        position
+      );
+      setPreviewTasks((prev) => [...prev, dup]);
+      pushPreviewActivity(dup.id, dup.title, 'duplicated', `Copied into ${STATUS_LABELS[dup.status]}`);
+      return;
+    }
+
+    if (!user || !cloudBoard) return;
+    const draft = duplicateTaskDraft(
+      task,
+      createSafeId('tsk'),
+      user.uid,
+      currentActorName,
+      position
+    );
+    await createTaskInFirestore(
+      cloudBoard.id,
+      user,
+      {
+        title: draft.title,
+        description: draft.description,
+        status: draft.status,
+        priority: draft.priority,
+        category: draft.category,
+        assigneeUid: draft.assigneeUid,
+        assigneeName: draft.assigneeName,
+        dueDate: draft.dueDate,
+        blocked: draft.blocked,
+        blockedReason: draft.blockedReason,
+        subtasks: draft.subtasks,
+        position: draft.position,
+      },
+      'duplicated',
+      `Copied into ${STATUS_LABELS[draft.status]}`
+    );
+  };
+
+  const showToast = useCallback((message: string) => {
+    setToastMessage(message);
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToastMessage(null), 2400);
+  }, []);
+
+  const handleCopyTask = useCallback(
+    (task: BoardTask) => {
+      setCopiedTask(task);
+      const formatted = formatTaskClipboardText(task);
+      if (navigator.clipboard?.writeText) {
+        void navigator.clipboard.writeText(formatted).catch(() => {});
+      }
+      const shortTitle = task.title.length > 28 ? `${task.title.slice(0, 28)}…` : task.title;
+      showToast(`Copied "${shortTitle}" — hover a column or press V to paste`);
+    },
+    [showToast]
+  );
+
+  const handlePasteTask = useCallback(
+    async (targetStatus: TaskStatus) => {
+      if (!copiedTask) {
+        showToast('Copy a task card first before pasting');
+        return;
+      }
+      const position = getNextPositionForColumn(activeTasks, targetStatus);
+      if (isPreviewMode) {
+        const pasted = duplicateTaskDraft(
+          { ...copiedTask, status: targetStatus },
+          createSafeId('tsk'),
+          currentActorUid,
+          currentActorName,
+          position
+        );
+        setPreviewTasks((prev) => [...prev, pasted]);
+        pushPreviewActivity(
+          pasted.id,
+          pasted.title,
+          'duplicated',
+          `Pasted into ${STATUS_LABELS[targetStatus]}`
+        );
+        showToast(`Pasted into ${STATUS_LABELS[targetStatus]}`);
+        return;
+      }
+
+      if (!user || !cloudBoard) return;
+      try {
+        const draft = duplicateTaskDraft(
+          { ...copiedTask, status: targetStatus },
+          createSafeId('tsk'),
+          user.uid,
+          currentActorName,
+          position
+        );
+        await createTaskInFirestore(
+          cloudBoard.id,
+          user,
+          {
+            title: draft.title,
+            description: draft.description,
+            status: targetStatus,
+            priority: draft.priority,
+            category: draft.category,
+            assigneeUid: draft.assigneeUid,
+            assigneeName: draft.assigneeName,
+            dueDate: draft.dueDate,
+            blocked: draft.blocked,
+            blockedReason: draft.blockedReason,
+            subtasks: draft.subtasks,
+            position: draft.position,
+          },
+          'duplicated',
+          `Pasted into ${STATUS_LABELS[targetStatus]}`
+        );
+        showToast(`Pasted into ${STATUS_LABELS[targetStatus]}`);
+      } catch {
+        setBannerError('Could not paste task. Please try again.');
+      }
+    },
+    [copiedTask, activeTasks, isPreviewMode, currentActorUid, currentActorName, user, cloudBoard, showToast]
+  );
+
+  const handleDuplicateTaskWithToast = async (task: BoardTask) => {
+    try {
+      await handleDuplicateTask(task);
+      showToast(`Duplicated into ${STATUS_LABELS[task.status]}`);
+    } catch {
+      setBannerError('Could not duplicate task. Please try again.');
+    }
+  };
+
+  const handleCopyBoardLink = () => {
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(shareUrl).catch(() => {});
+    }
+    setBoardLinkCopied(true);
+    showToast('Shareable board link copied');
+    window.setTimeout(() => setBoardLinkCopied(false), 1800);
+  };
+
+  // Global keyboard shortcuts listener
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (shouldIgnoreGlobalShortcut(e.target)) return;
+
+      const hasBlockingOverlay =
+        shareOpen || settingsOpen || boardsModalOpen || Boolean(selectedTaskId);
+
+      // Toggle shortcuts modal with '?'
+      if (e.key === '?') {
+        e.preventDefault();
+        setShortcutsOpen((prev) => !prev);
+        return;
+      }
+
+      if (shortcutsOpen) return;
+      if (hasBlockingOverlay) return;
+
+      const lower = e.key.toLowerCase();
+
+      if (e.key === '/') {
+        e.preventDefault();
+        if (activeView !== 'board' && activeView !== 'list') {
+          setActiveView('board');
+        }
+        window.setTimeout(() => {
+          searchInputRef.current?.focus();
+          searchInputRef.current?.select();
+        }, 20);
+        return;
+      }
+
+      if (lower === 'n') {
+        e.preventDefault();
+        const targetCol: TaskStatus = focusedColumn ?? 'todo';
+        setActiveView('board');
+        setFocusedColumn(targetCol);
+        setComposerSignals((prev) => ({ ...prev, [targetCol]: prev[targetCol] + 1 }));
+        return;
+      }
+
+      if (lower === 'v') {
+        e.preventDefault();
+        const targetCol: TaskStatus = focusedColumn ?? 'todo';
+        void handlePasteTask(targetCol);
+        return;
+      }
+
+      if (e.key === '1' || e.key === '2' || e.key === '3') {
+        e.preventDefault();
+        const colMap: Record<string, TaskStatus> = {
+          '1': 'todo',
+          '2': 'in_progress',
+          '3': 'done',
+        };
+        const targetCol = colMap[e.key];
+        setActiveView('board');
+        setFocusedColumn(targetCol);
+        window.setTimeout(() => {
+          const el = document.querySelector(`[data-testid="column-${targetCol}"]`);
+          el?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+        }, 20);
+        return;
+      }
+
+      if (lower === 'b') {
+        setActiveView('board');
+      } else if (lower === 'l') {
+        setActiveView('list');
+      } else if (lower === 'a') {
+        setActiveView('activity');
+      } else if (lower === 'm') {
+        setActiveView('members');
+      } else if (lower === 's') {
+        e.preventDefault();
+        setShareOpen(true);
+      } else if (e.key === ',') {
+        e.preventDefault();
+        setSettingsOpen(true);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    activeView,
+    boardsModalOpen,
+    focusedColumn,
+    handlePasteTask,
+    selectedTaskId,
+    settingsOpen,
+    shareOpen,
+    shortcutsOpen,
+  ]);
+
+  const handleToggleArchive = async (task: BoardTask, archived: boolean) => {
+    if (isPreviewMode) {
+      setPreviewTasks((prev) =>
+        prev.map((item) =>
+          item.id === task.id
+            ? {
+                ...item,
+                archived,
+                status: archived ? 'done' : item.status,
+                updatedBy: currentActorUid,
+                updatedByName: currentActorName,
+                updatedAt: Date.now(),
+              }
+            : item
+        )
+      );
+      pushPreviewActivity(
+        task.id,
+        task.title,
+        archived ? 'archived' : 'moved',
+        archived ? `Archived from ${STATUS_LABELS[task.status]}` : `Restored to ${STATUS_LABELS[task.status]}`
+      );
+      return;
+    }
+
+    if (!user || !cloudBoard) return;
+    try {
+      await setTaskArchivedInFirestore(cloudBoard.id, user, task, archived);
+    } catch {
+      setBannerError('Could not update archive status. Please try again.');
     }
   };
 
@@ -658,29 +1116,43 @@ export default function App() {
     }
   };
 
-  const handleUpdateLinkAccess = async (access: LinkAccess) => {
+  const handleAddComment = async (task: BoardTask, text: string) => {
     if (isPreviewMode) {
-      setPreviewBoard((prev) => ({ ...prev, linkAccess: access, updatedAt: Date.now() }));
+      const comment: TaskComment = {
+        id: createSafeId('cmt'),
+        boardId: previewBoard.id,
+        taskId: task.id,
+        authorUid: currentActorUid,
+        authorName: currentActorName,
+        authorPhotoURL: '',
+        text,
+        createdAt: Date.now(),
+      };
+      setPreviewComments((prev) => ({
+        ...prev,
+        [task.id]: [...(prev[task.id] ?? []), comment],
+      }));
+      pushPreviewActivity(task.id, task.title, 'commented', text.slice(0, 120));
       return;
     }
-    if (!user || !cloudBoard || !isOwner) return;
-    try {
-      await updateBoardSettings(cloudBoard.id, user.uid, { linkAccess: access });
-    } catch {
-      setBannerError('Could not update sharing settings.');
-    }
+
+    if (!user || !cloudBoard) return;
+    await addTaskCommentInFirestore(cloudBoard.id, user, task, text);
   };
 
-  const handleRemoveMember = async (memberUid: string) => {
-    if (isPreviewMode || !user || !cloudBoard) return;
+  const handleDeleteComment = async (task: BoardTask, commentId: string) => {
+    if (isPreviewMode) {
+      setPreviewComments((prev) => ({
+        ...prev,
+        [task.id]: (prev[task.id] ?? []).filter((c) => c.id !== commentId),
+      }));
+      return;
+    }
+    if (!cloudBoard) return;
     try {
-      await removeBoardMember(cloudBoard.id, memberUid);
-      if (memberUid === user.uid) {
-        setRequestedBoardId(null);
-        syncUrlBoardParam(null);
-      }
+      await deleteTaskCommentInFirestore(cloudBoard.id, task.id, commentId);
     } catch {
-      setBannerError('Could not remove member from board.');
+      setBannerError('Could not delete comment.');
     }
   };
 
@@ -719,9 +1191,13 @@ export default function App() {
     clearDragState();
     if (!movingId || movingId === targetTaskId) return;
 
-    const fullColumn = groupTasksByStatus(activeTasks)[targetStatus];
+    const fullColumn = groupTasksByStatus(nonArchivedTasks, 'manual')[targetStatus];
     const targetIdx = fullColumn.findIndex((t) => t.id === targetTaskId);
-    void handleMoveTask(movingId, targetStatus, targetIdx >= 0 ? targetIdx : undefined);
+    void handleMoveTask(
+      movingId,
+      targetStatus,
+      sortMode === 'manual' && targetIdx >= 0 ? targetIdx : undefined
+    );
   };
 
   const handleColumnDragOver = (status: TaskStatus, e: DragEvent<HTMLElement>) => {
@@ -756,14 +1232,15 @@ export default function App() {
   const isFilteredEmpty = hasActiveFilters(filters);
 
   return (
-    <div className="min-h-screen bg-[#F8F9FB] text-slate-900 flex flex-col">
+    <div className="rb-app-shell min-h-screen text-slate-900 flex flex-col">
       <TopBar
         activeView={activeView}
         onSelectView={setActiveView}
         onOpenShare={() => setShareOpen(true)}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
       />
 
-      <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 sm:px-6 py-6">
+      <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 sm:px-6 py-5">
         {/* Global error / auth feedback */}
         {(authError || bannerError) && (
           <div
@@ -789,14 +1266,12 @@ export default function App() {
         {authReady && isPreviewMode && !showSignedOutSharedGate && (
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2.5">
             <div className="min-w-0 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-              <p className="text-sm font-medium text-slate-900">
-                Preview mode
-              </p>
+              <p className="text-sm font-medium text-slate-900">Preview mode</p>
               <span aria-hidden="true" className="hidden sm:inline text-slate-300">
                 ·
               </span>
               <p className="text-xs text-slate-500">
-                Drag cards and test filters below. Sign in with Google to save changes and share a live link.
+                Drag cards, check off subtasks, and test filters. Sign in with Google to save changes and share a live link.
               </p>
             </div>
             <button
@@ -862,7 +1337,7 @@ export default function App() {
               </p>
             )}
             <p className="mt-3 text-xs text-slate-500">
-              Joining lets you add tasks, drag cards across columns, and see teammate updates live.
+              Joining lets you add tasks, comment, drag cards, and see teammate updates live.
             </p>
             <div className="mt-6 flex flex-col gap-2.5">
               <button
@@ -875,10 +1350,7 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setRequestedBoardId(null);
-                  syncUrlBoardParam(null);
-                }}
+                onClick={() => setRequestedBoardId(null)}
                 className="inline-flex h-9 w-full items-center justify-center rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100 cursor-pointer"
               >
                 Go to my boards
@@ -899,7 +1371,6 @@ export default function App() {
               type="button"
               onClick={() => {
                 setRequestedBoardId(null);
-                syncUrlBoardParam(null);
                 if (boardRefs.length === 0) setBoardLoadStatus('no_boards');
               }}
               className="mt-5 inline-flex h-10 items-center justify-center rounded-lg bg-[#2563EB] px-4 text-sm font-medium text-white hover:bg-[#1D4ED8] cursor-pointer"
@@ -912,11 +1383,9 @@ export default function App() {
             <div className="mb-4 flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-[#2563EB]">
               <FolderKanban className="h-5 w-5" aria-hidden="true" />
             </div>
-            <h1 className="text-xl font-semibold text-slate-900">
-              Create your first board
-            </h1>
+            <h1 className="text-xl font-semibold text-slate-900">Create your first board</h1>
             <p className="mt-1.5 text-sm text-slate-600">
-              Set up three draggable columns (To Do, In Progress, Done) and get a link to share with your team.
+              Set up three draggable columns (To Do, In Progress, Done) with checklists, comments, and a shareable team link.
             </p>
             <form onSubmit={handleCreateFirstBoard} className="mt-5 space-y-4">
               <div>
@@ -967,15 +1436,26 @@ export default function App() {
             {/* Workspace board header row */}
             <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
               <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <div className="group/title flex flex-wrap items-center gap-x-2.5 gap-y-1">
                   <h1 className="text-2xl font-bold tracking-tight text-slate-900 truncate">
                     {activeBoard.title}
                   </h1>
+                  <button
+                    type="button"
+                    onClick={handleCopyBoardLink}
+                    aria-label="Copy shareable board link"
+                    title="Copy board link"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 opacity-0 transition-all hover:bg-slate-200/70 hover:text-slate-800 group-hover/title:opacity-100 focus-visible:opacity-100 cursor-pointer"
+                  >
+                    {boardLinkCopied ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                    ) : (
+                      <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                  </button>
                   <span className="text-xs text-slate-400">·</span>
                   <span className="text-xs text-slate-500 whitespace-nowrap">
-                    {activeBoard.linkAccess === 'open'
-                      ? 'Shared link open'
-                      : 'Members only'}
+                    {activeBoard.linkAccess === 'open' ? 'Shared link open' : 'Members only'}
                   </span>
                 </div>
                 {activeBoard.description && (
@@ -985,9 +1465,9 @@ export default function App() {
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center gap-3 shrink-0">
-                {/* Team avatar row (unclipped initials) */}
-                <div className="flex items-center gap-1.5" aria-label="Board members">
+              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                {/* Team avatar row */}
+                <div className="flex items-center gap-1.5 mr-1" aria-label="Board members">
                   {activeMembers.slice(0, 4).map((member) => (
                     <span key={member.uid} title={member.displayName} className="inline-flex">
                       <Avatar name={member.displayName} photoURL={member.photoURL} size="sm" />
@@ -999,6 +1479,22 @@ export default function App() {
                     </span>
                   )}
                 </div>
+
+                <ExportMenu
+                  activeCount={nonArchivedTasks.length}
+                  archivedCount={archivedTasks.length}
+                  onExport={handleExportBoard}
+                />
+
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen(true)}
+                  aria-label="Board settings"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Settings className="h-3.5 w-3.5" aria-hidden="true" />
+                  Settings
+                </button>
 
                 {!isPreviewMode && (
                   <>
@@ -1025,41 +1521,87 @@ export default function App() {
               </div>
             </div>
 
-            {activeView === 'board' && (
+            {(activeView === 'board' || activeView === 'list') && (
               <div className="space-y-4">
-                <FilterBar
-                  filters={filters}
-                  onChange={setFilters}
-                  assignees={assignees}
-                  visibleCount={filteredTasks.length}
-                  totalCount={activeTasks.length}
-                  canFilterMine={Boolean(currentActorUid)}
+                <BoardProgressBar
+                  total={progress.total}
+                  done={progress.done}
+                  inProgress={progress.inProgress}
+                  blocked={progress.blocked}
+                  archived={progress.archived}
+                  wipLimit={activeBoard.wipLimit}
+                  completionPercent={progress.completionPercent}
+                  onFilterBlocked={() =>
+                    setFilters((prev) => ({
+                      ...prev,
+                      quickFilter: prev.quickFilter === 'blocked' ? 'all' : 'blocked',
+                    }))
+                  }
                 />
 
-                {/* Three Draggable Columns */}
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-3 md:gap-5 items-stretch">
-                  {BOARD_COLUMNS.map((column) => (
-                    <BoardColumn
-                      key={column.id}
-                      column={column}
-                      tasks={groupedTasks[column.id]}
-                      isFilteredEmpty={isFilteredEmpty}
-                      draggedTaskId={draggedTaskId}
-                      isColumnDragOver={dragOverColumn === column.id}
-                      dropTargetTaskId={dropTargetTaskId}
-                      onCardDragStart={handleCardDragStart}
-                      onCardDragEnd={clearDragState}
-                      onCardDragOver={handleCardDragOver}
-                      onCardDrop={handleCardDrop}
-                      onColumnDragOver={handleColumnDragOver}
-                      onColumnDragLeave={handleColumnDragLeave}
-                      onColumnDrop={handleColumnDrop}
-                      onOpenDetail={(task) => setSelectedTaskId(task.id)}
-                      onQuickMove={handleQuickMove}
-                      onCreateTask={handleCreateTask}
-                    />
-                  ))}
-                </div>
+                <FilterBar
+                  filters={filters}
+                  sortMode={sortMode}
+                  onChange={setFilters}
+                  onSortChange={setSortMode}
+                  assignees={assignees}
+                  visibleCount={filteredActiveTasks.length}
+                  totalCount={nonArchivedTasks.length}
+                  canFilterMine={Boolean(currentActorUid)}
+                  searchInputRef={searchInputRef}
+                />
+
+                {activeView === 'board' ? (
+                  <MotionConfig reducedMotion="user">
+                    <LayoutGroup>
+                      <div className="relative grid grid-cols-1 gap-4 md:grid-cols-3 md:gap-5 items-stretch">
+                        {BOARD_COLUMNS.map((column, idx) => (
+                          <BoardColumn
+                            key={column.id}
+                            column={column}
+                            columnIndex={idx + 1}
+                            tasks={groupedTasks[column.id]}
+                            archivedTasks={column.id === 'done' ? archivedTasks : undefined}
+                            wipLimit={column.id === 'in_progress' ? activeBoard.wipLimit : 0}
+                            totalInColumn={column.id === 'in_progress' ? progress.inProgress : undefined}
+                            isFilteredEmpty={isFilteredEmpty}
+                            draggedTaskId={draggedTaskId}
+                            isColumnDragOver={dragOverColumn === column.id}
+                            dropTargetTaskId={dropTargetTaskId}
+                            isFocused={focusedColumn === column.id}
+                            onFocusColumn={setFocusedColumn}
+                            composerSignal={composerSignals[column.id]}
+                            canPaste={Boolean(copiedTask)}
+                            onPasteTask={(status) => void handlePasteTask(status)}
+                            onCopyTask={handleCopyTask}
+                            onDuplicateTask={(task) => void handleDuplicateTaskWithToast(task)}
+                            onCardDragStart={handleCardDragStart}
+                            onCardDragEnd={clearDragState}
+                            onCardDragOver={handleCardDragOver}
+                            onCardDrop={handleCardDrop}
+                            onColumnDragOver={handleColumnDragOver}
+                            onColumnDragLeave={handleColumnDragLeave}
+                            onColumnDrop={handleColumnDrop}
+                            onOpenDetail={(task) => setSelectedTaskId(task.id)}
+                            onQuickMove={(id, status) => void handleMoveTask(id, status)}
+                            onQuickArchive={(task) => void handleToggleArchive(task, true)}
+                            onRestoreArchived={(task) => void handleToggleArchive(task, false)}
+                            onCreateTask={handleCreateTask}
+                          />
+                        ))}
+                      </div>
+                    </LayoutGroup>
+                  </MotionConfig>
+                ) : (
+                  <ListView
+                    tasks={sortedListTasks}
+                    archivedTasks={archivedTasks}
+                    isFilteredEmpty={isFilteredEmpty}
+                    onOpenDetail={(task) => setSelectedTaskId(task.id)}
+                    onChangeStatus={(id, status) => void handleMoveTask(id, status)}
+                    onToggleArchive={(task, archived) => void handleToggleArchive(task, archived)}
+                  />
+                )}
               </div>
             )}
 
@@ -1086,25 +1628,61 @@ export default function App() {
       <TaskDetailDrawer
         task={selectedTask}
         members={activeMembers}
+        comments={activeComments}
+        commentsLoading={!isPreviewMode && commentsLoading}
+        currentUserId={currentActorUid}
+        isOwner={isOwner}
+        isPreviewMode={isPreviewMode}
         canDelete={canDeleteSelected}
         onClose={() => setSelectedTaskId(null)}
         onSave={handleSaveTaskDetail}
+        onDuplicate={handleDuplicateTaskWithToast}
+        onCopy={handleCopyTask}
+        onToggleArchive={handleToggleArchive}
         onDelete={handleDeleteTask}
+        onAddComment={handleAddComment}
+        onDeleteComment={handleDeleteComment}
       />
 
       {activeBoard && (
-        <ShareModal
-          open={shareOpen}
-          board={activeBoard}
-          members={activeMembers}
-          shareUrl={shareUrl}
-          isPreviewMode={isPreviewMode}
-          isOwner={isOwner}
-          onClose={() => setShareOpen(false)}
-          onUpdateLinkAccess={handleUpdateLinkAccess}
-          onSignIn={handleSignIn}
-        />
+        <>
+          <ShareModal
+            open={shareOpen}
+            board={activeBoard}
+            members={activeMembers}
+            shareUrl={shareUrl}
+            isPreviewMode={isPreviewMode}
+            isOwner={isOwner}
+            onClose={() => setShareOpen(false)}
+            onUpdateLinkAccess={handleUpdateLinkAccess}
+            onSignIn={handleSignIn}
+          />
+          <BoardSettingsDrawer
+            open={settingsOpen}
+            board={activeBoard}
+            isOwner={isOwner}
+            isPreviewMode={isPreviewMode}
+            onClose={() => setSettingsOpen(false)}
+            onSaveSettings={handleSaveBoardSettings}
+            onDeleteBoard={handleDeleteBoard}
+            onExportBoard={handleExportBoard}
+            theme={theme}
+            onChangeTheme={(next) => {
+              setTheme(next);
+              const label =
+                next === 'studio'
+                  ? 'Vibrant Studio'
+                  : next === 'spatial'
+                    ? 'Midnight Spatial'
+                    : 'Classic Clean';
+              showToast(`Switched theme to ${label}`);
+            }}
+          />
+        </>
       )}
+
+      <KeyboardShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      <ActionToast message={toastMessage} />
 
       {!isPreviewMode && (
         <BoardSwitcherModal
@@ -1114,7 +1692,6 @@ export default function App() {
           onClose={() => setBoardsModalOpen(false)}
           onSelectBoard={(boardId) => {
             setRequestedBoardId(boardId);
-            syncUrlBoardParam(boardId);
             setActiveView('board');
           }}
           onCreateBoard={handleCreateBoard}

@@ -37,7 +37,7 @@
     },
     "Board": {
       "title": "Board",
-      "description": "Collaborative project board with shareable link access control.",
+      "description": "Collaborative project board with shareable link access and optional WIP limit.",
       "type": "object",
       "properties": {
         "id": {
@@ -62,6 +62,10 @@
         "linkAccess": {
           "type": "string",
           "enum": ["open", "restricted"]
+        },
+        "wipLimit": {
+          "type": "number",
+          "description": "Optional WIP limit for the In Progress column (0 disables the limit, max 50)."
         },
         "createdAt": {
           "type": "string",
@@ -132,7 +136,7 @@
     },
     "BoardTask": {
       "title": "BoardTask",
-      "description": "Task card inside one of the three draggable board columns.",
+      "description": "Task card inside one of the three draggable board columns with checklist and blocker support.",
       "type": "object",
       "properties": {
         "id": {
@@ -182,6 +186,20 @@
         "position": {
           "type": "number"
         },
+        "blocked": {
+          "type": "boolean"
+        },
+        "blockedReason": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "archived": {
+          "type": "boolean"
+        },
+        "subtasks": {
+          "type": "array",
+          "description": "Bounded checklist of up to 20 subtasks ({ id, text, done })."
+        },
         "createdBy": {
           "type": "string",
           "maxLength": 128,
@@ -224,6 +242,61 @@
         "updatedAt"
       ]
     },
+    "TaskComment": {
+      "title": "TaskComment",
+      "description": "Teammate comment on a task stored in a bounded subcollection.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "boardId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "taskId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "authorPhotoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "boardId",
+        "taskId",
+        "authorUid",
+        "authorName",
+        "authorPhotoURL",
+        "text",
+        "createdAt"
+      ]
+    },
     "BoardActivity": {
       "title": "BoardActivity",
       "description": "Immutable activity feed entry recording collaborative task updates.",
@@ -259,7 +332,7 @@
         },
         "action": {
           "type": "string",
-          "enum": ["created", "moved", "updated", "deleted", "joined"]
+          "enum": ["created", "moved", "updated", "deleted", "joined", "archived", "commented", "duplicated"]
         },
         "detail": {
           "type": "string",
@@ -294,7 +367,7 @@
     },
     "/boards/{boardId}": {
       "schema": { "$ref": "#/entities/Board" },
-      "description": "Project board metadata and link sharing configuration."
+      "description": "Project board metadata, link sharing configuration, and WIP limit."
     },
     "/boards/{boardId}/members/{memberId}": {
       "schema": { "$ref": "#/entities/BoardMember" },
@@ -302,7 +375,11 @@
     },
     "/boards/{boardId}/tasks/{taskId}": {
       "schema": { "$ref": "#/entities/BoardTask" },
-      "description": "Draggable task cards belonging to a board."
+      "description": "Draggable task cards with checklists, blocker flags, and archive status."
+    },
+    "/boards/{boardId}/tasks/{taskId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/TaskComment" },
+      "description": "Live teammate comment threads scoped to each task."
     },
     "/boards/{boardId}/activity/{activityId}": {
       "schema": { "$ref": "#/entities/BoardActivity" },

@@ -39,6 +39,19 @@ service cloud.firestore {
       return val is string && val.size() <= 10 && val.matches('^$|^\\d{4}-\\d{2}-\\d{2}$');
     }
 
+    function isValidSubtasks(list) {
+      return list is list
+        && list.size() <= 20
+        && (list.size() == 0 || (
+          list[0] is map
+          && list[0].keys().hasAll(['id', 'text', 'done'])
+          && list[0].keys().hasOnly(['id', 'text', 'done'])
+          && isValidId(list[0].id)
+          && isNonEmptyString(list[0].text, 140)
+          && list[0].done is bool
+        ));
+    }
+
     // Relational Master Gate helpers
     function boardPath(boardId) {
       return /databases/$(database)/documents/boards/$(boardId);
@@ -86,12 +99,13 @@ service cloud.firestore {
 
     function isValidBoard(data) {
       return data.keys().hasAll(['id', 'title', 'description', 'ownerId', 'linkAccess', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'title', 'description', 'ownerId', 'linkAccess', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'description', 'ownerId', 'linkAccess', 'wipLimit', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && isNonEmptyString(data.title, 80)
         && isOptionalString(data.description, 240)
         && isValidId(data.ownerId)
         && data.linkAccess in ['open', 'restricted']
+        && (!('wipLimit' in data) || (data.wipLimit is number && data.wipLimit >= 0 && data.wipLimit <= 50))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -124,6 +138,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'boardId', 'title', 'description', 'status', 'priority',
           'category', 'assigneeUid', 'assigneeName', 'dueDate', 'position',
+          'blocked', 'blockedReason', 'archived', 'subtasks',
           'createdBy', 'updatedBy', 'updatedByName', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
@@ -137,11 +152,34 @@ service cloud.firestore {
         && isOptionalString(data.assigneeName, 80)
         && isValidDateString(data.dueDate)
         && data.position is number && data.position >= 0 && data.position <= 10000000
+        && (!('blocked' in data) || data.blocked is bool)
+        && (!('blockedReason' in data) || isOptionalString(data.blockedReason, 160))
+        && (!('archived' in data) || data.archived is bool)
+        && (!('subtasks' in data) || isValidSubtasks(data.subtasks))
         && isValidId(data.createdBy)
         && isValidId(data.updatedBy)
         && isOptionalString(data.updatedByName, 80)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidTaskComment(data) {
+      return data.keys().hasAll([
+          'id', 'boardId', 'taskId', 'authorUid', 'authorName',
+          'authorPhotoURL', 'text', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'boardId', 'taskId', 'authorUid', 'authorName',
+          'authorPhotoURL', 'text', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.boardId)
+        && isValidId(data.taskId)
+        && isValidId(data.authorUid)
+        && isNonEmptyString(data.authorName, 80)
+        && isOptionalString(data.authorPhotoURL, 500)
+        && isNonEmptyString(data.text, 600)
+        && data.createdAt is timestamp;
     }
 
     function isValidBoardActivity(data) {
@@ -159,7 +197,7 @@ service cloud.firestore {
         && isOptionalString(data.taskTitle, 140)
         && isValidId(data.actorUid)
         && isNonEmptyString(data.actorName, 80)
-        && data.action in ['created', 'moved', 'updated', 'deleted', 'joined']
+        && data.action in ['created', 'moved', 'updated', 'deleted', 'joined', 'archived', 'commented', 'duplicated']
         && isOptionalString(data.detail, 160)
         && data.createdAt is timestamp;
     }
@@ -241,9 +279,9 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && existing().ownerId == request.auth.uid
         && (
-          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'updatedAt'])
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'wipLimit', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['linkAccess', 'updatedAt'])
-          || incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'linkAccess', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'linkAccess', 'wipLimit', 'updatedAt'])
         );
       allow delete: if isVerified() && isValidId(boardId) && existing().ownerId == request.auth.uid;
 
@@ -307,12 +345,17 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && isBoardMemberOrOwner(boardId)
           && (
-            // Action: Move card across/within columns (any board teammate)
+            // Action: Move card across/within columns
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'position', 'updatedBy', 'updatedByName', 'updatedAt'])
-            // Action: Update task details (any board teammate collaborating)
+            // Action: Archive or restore task
+            || incoming().diff(existing()).affectedKeys().hasOnly(['archived', 'status', 'updatedBy', 'updatedByName', 'updatedAt'])
+            // Action: Toggle/update checklist subtasks
+            || incoming().diff(existing()).affectedKeys().hasOnly(['subtasks', 'updatedBy', 'updatedByName', 'updatedAt'])
+            // Action: Full collaborative task detail update
             || incoming().diff(existing()).affectedKeys().hasOnly([
               'title', 'description', 'status', 'priority', 'category',
               'assigneeUid', 'assigneeName', 'dueDate', 'position',
+              'blocked', 'blockedReason', 'archived', 'subtasks',
               'updatedBy', 'updatedByName', 'updatedAt'
             ])
           );
@@ -320,6 +363,30 @@ service cloud.firestore {
           && isValidId(boardId)
           && isValidId(taskId)
           && (isBoardOwner(boardId) || existing().createdBy == request.auth.uid);
+
+        // 5b. Task Comments Subcollection
+        match /comments/{commentId} {
+          allow get: if isSignedIn() && isValidId(boardId) && isValidId(taskId) && isValidId(commentId) && isBoardMemberOrOwner(boardId);
+          allow list: if isSignedIn() && isBoardMemberOrOwner(boardId);
+          allow create: if isVerified()
+            && isValidId(boardId)
+            && isValidId(taskId)
+            && isValidId(commentId)
+            && isValidTaskComment(incoming())
+            && incoming().id == commentId
+            && incoming().boardId == boardId
+            && incoming().taskId == taskId
+            && incoming().authorUid == request.auth.uid
+            && incoming().createdAt == request.time
+            && isBoardMemberOrOwner(boardId)
+            && exists(/databases/$(database)/documents/boards/$(boardId)/tasks/$(taskId));
+          allow update: if false;
+          allow delete: if isVerified()
+            && isValidId(boardId)
+            && isValidId(taskId)
+            && isValidId(commentId)
+            && (isBoardOwner(boardId) || existing().authorUid == request.auth.uid);
+        }
       }
 
       // 6. Board Activity (Immutable audit feed)

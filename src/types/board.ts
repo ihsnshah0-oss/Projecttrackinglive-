@@ -3,8 +3,17 @@ export type TaskPriority = 'low' | 'medium' | 'high';
 export type TaskCategory = 'Product' | 'Design' | 'Engineering' | 'QA' | 'Ops';
 export type LinkAccess = 'open' | 'restricted';
 export type MemberRole = 'owner' | 'member';
-export type QuickFilterMode = 'all' | 'mine' | 'high' | 'due_soon';
-export type ActivityAction = 'created' | 'moved' | 'updated' | 'deleted' | 'joined';
+export type QuickFilterMode = 'all' | 'mine' | 'high' | 'due_soon' | 'blocked';
+export type SortMode = 'manual' | 'due_date' | 'priority' | 'updated';
+export type ActivityAction =
+  | 'created'
+  | 'moved'
+  | 'updated'
+  | 'deleted'
+  | 'joined'
+  | 'archived'
+  | 'commented'
+  | 'duplicated';
 
 export interface ColumnDef {
   id: TaskStatus;
@@ -32,15 +41,27 @@ export const TASK_PRIORITIES: { id: TaskPriority; label: string }[] = [
   { id: 'low', label: 'Low' },
 ];
 
+export const SORT_OPTIONS: { id: SortMode; label: string }[] = [
+  { id: 'manual', label: 'Manual order' },
+  { id: 'priority', label: 'Priority' },
+  { id: 'due_date', label: 'Due date' },
+  { id: 'updated', label: 'Recently updated' },
+];
+
 // Blueprint validation constants synced with firebase-blueprint.json & firestore.rules
 export const FIELD_LIMITS = {
   idMax: 128,
   boardTitleMin: 1,
   boardTitleMax: 80,
   boardDescriptionMax: 240,
+  wipLimitMax: 50,
   taskTitleMin: 1,
   taskTitleMax: 140,
   taskDescriptionMax: 1200,
+  blockedReasonMax: 160,
+  subtaskTextMax: 140,
+  maxSubtasks: 20,
+  commentTextMax: 600,
   displayNameMax: 80,
   photoUrlMax: 500,
   detailMax: 160,
@@ -50,12 +71,30 @@ export const FIELD_LIMITS = {
 export const ID_REGEX = /^[a-zA-Z0-9_-]+$/;
 export const DATE_REGEX = /^$|^\d{4}-\d{2}-\d{2}$/;
 
+export interface SubtaskItem {
+  id: string;
+  text: string;
+  done: boolean;
+}
+
+export interface TaskComment {
+  id: string;
+  boardId: string;
+  taskId: string;
+  authorUid: string;
+  authorName: string;
+  authorPhotoURL: string;
+  text: string;
+  createdAt: number;
+}
+
 export interface Board {
   id: string;
   title: string;
   description: string;
   ownerId: string;
   linkAccess: LinkAccess;
+  wipLimit: number; // 0 = no limit
   createdAt: number; // ms epoch for UI rendering
   updatedAt: number;
 }
@@ -87,6 +126,10 @@ export interface BoardTask {
   assigneeName: string;
   dueDate: string; // '' or YYYY-MM-DD
   position: number;
+  blocked: boolean;
+  blockedReason: string;
+  archived: boolean;
+  subtasks: SubtaskItem[];
   createdBy: string;
   updatedBy: string;
   updatedByName: string;
@@ -122,4 +165,7 @@ export interface TaskDraft {
   assigneeUid: string;
   assigneeName: string;
   dueDate: string;
+  blocked: boolean;
+  blockedReason: string;
+  subtasks: SubtaskItem[];
 }

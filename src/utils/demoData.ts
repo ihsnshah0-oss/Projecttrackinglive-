@@ -1,4 +1,4 @@
-import type { Board, BoardActivity, BoardMember, BoardTask } from '../types/board';
+import type { Board, BoardActivity, BoardMember, BoardTask, TaskComment } from '../types/board';
 
 function offsetDate(daysFromToday: number): string {
   const d = new Date();
@@ -19,6 +19,7 @@ export function createDemoBoard(ownerId = 'demo_owner'): Board {
     description: 'Shared team board for launch readiness, QA checks, and design sign-off.',
     ownerId,
     linkAccess: 'open',
+    wipLimit: 3,
     createdAt: now - 1000 * 60 * 60 * 24 * 6,
     updatedAt: now - 1000 * 60 * 15,
   };
@@ -76,6 +77,13 @@ export function createStarterTasks(
       assigneeName: creatorName,
       dueDate: offsetDate(2),
       position: 1000,
+      blocked: false,
+      blockedReason: '',
+      archived: false,
+      subtasks: [
+        { id: 'sub_wc_1', text: 'Trim welcome copy to two sentences', done: true },
+        { id: 'sub_wc_2', text: 'Verify link-copy confirmation state', done: false },
+      ],
       createdBy: creatorUid,
       updatedBy: creatorUid,
       updatedByName: creatorName,
@@ -92,6 +100,13 @@ export function createStarterTasks(
       assigneeName: 'Leo Morales',
       dueDate: offsetDate(4),
       position: 2000,
+      blocked: false,
+      blockedReason: '',
+      archived: false,
+      subtasks: [
+        { id: 'sub_mq_1', text: 'Check 390px header spacing', done: true },
+        { id: 'sub_mq_2', text: 'Test list view horizontal scroll', done: false },
+      ],
       createdBy: creatorUid,
       updatedBy: creatorUid,
       updatedByName: creatorName,
@@ -108,6 +123,10 @@ export function createStarterTasks(
       assigneeName: '',
       dueDate: offsetDate(8),
       position: 3000,
+      blocked: false,
+      blockedReason: '',
+      archived: false,
+      subtasks: [],
       createdBy: creatorUid,
       updatedBy: creatorUid,
       updatedByName: creatorName,
@@ -124,6 +143,14 @@ export function createStarterTasks(
       assigneeName: 'Omar Farooq',
       dueDate: offsetDate(1),
       position: 1000,
+      blocked: true,
+      blockedReason: 'Waiting on staging webhook credentials',
+      archived: false,
+      subtasks: [
+        { id: 'sub_sr_1', text: 'Cap max retry delay at 30s', done: true },
+        { id: 'sub_sr_2', text: 'Add jitter to prevent retry spikes', done: true },
+        { id: 'sub_sr_3', text: 'Verify staging webhook replay', done: false },
+      ],
       createdBy: creatorUid,
       updatedBy: creatorUid,
       updatedByName: creatorName,
@@ -140,6 +167,10 @@ export function createStarterTasks(
       assigneeName: 'Nina Patel',
       dueDate: offsetDate(3),
       position: 2000,
+      blocked: false,
+      blockedReason: '',
+      archived: false,
+      subtasks: [],
       createdBy: creatorUid,
       updatedBy: creatorUid,
       updatedByName: creatorName,
@@ -156,6 +187,10 @@ export function createStarterTasks(
       assigneeName: creatorName,
       dueDate: offsetDate(-1),
       position: 1000,
+      blocked: false,
+      blockedReason: '',
+      archived: false,
+      subtasks: [],
       createdBy: creatorUid,
       updatedBy: creatorUid,
       updatedByName: creatorName,
@@ -172,6 +207,10 @@ export function createStarterTasks(
       assigneeName: 'Omar Farooq',
       dueDate: offsetDate(-2),
       position: 2000,
+      blocked: false,
+      blockedReason: '',
+      archived: true,
+      subtasks: [],
       createdBy: creatorUid,
       updatedBy: creatorUid,
       updatedByName: creatorName,
@@ -188,6 +227,34 @@ export function createDemoTasks(): BoardTask[] {
   }));
 }
 
+export function createDemoComments(): Record<string, TaskComment[]> {
+  const now = Date.now();
+  return {
+    task_sync_retry: [
+      {
+        id: 'cmt_1',
+        boardId: DEMO_BOARD_ID,
+        taskId: 'task_sync_retry',
+        authorUid: 'demo_omar',
+        authorName: 'Omar Farooq',
+        authorPhotoURL: '',
+        text: 'Backoff and jitter are merged locally. Waiting on DevOps to rotate the staging webhook key before final test.',
+        createdAt: now - 1000 * 60 * 42,
+      },
+      {
+        id: 'cmt_2',
+        boardId: DEMO_BOARD_ID,
+        taskId: 'task_sync_retry',
+        authorUid: 'demo_owner',
+        authorName: 'Hannah Lin',
+        authorPhotoURL: '',
+        text: 'Flagged as blocked so the team can see it above the board until credentials arrive.',
+        createdAt: now - 1000 * 60 * 18,
+      },
+    ],
+  };
+}
+
 export function createDemoActivity(): BoardActivity[] {
   const now = Date.now();
   return [
@@ -198,19 +265,19 @@ export function createDemoActivity(): BoardActivity[] {
       taskTitle: 'Tune API retry backoff schedule',
       actorUid: 'demo_omar',
       actorName: 'Omar Farooq',
-      action: 'moved',
-      detail: 'Moved from To Do to In Progress',
+      action: 'commented',
+      detail: 'Commented on backoff verification status',
       createdAt: now - 1000 * 60 * 15,
     },
     {
       id: 'act_2',
       boardId: DEMO_BOARD_ID,
-      taskId: 'task_notes_draft',
-      taskTitle: 'Write internal release summary',
-      actorUid: 'demo_owner',
-      actorName: 'Hannah Lin',
-      action: 'moved',
-      detail: 'Moved from In Progress to Done',
+      taskId: 'task_bundle_check',
+      taskTitle: 'Check production build size budget',
+      actorUid: 'demo_omar',
+      actorName: 'Omar Farooq',
+      action: 'archived',
+      detail: 'Archived from Done',
       createdAt: now - 1000 * 60 * 80,
     },
     {

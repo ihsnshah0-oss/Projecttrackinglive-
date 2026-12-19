@@ -1,9 +1,24 @@
-import { Trash2, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  Archive,
+  ArchiveRestore,
+  Check,
+  Copy,
+  CopyPlus,
+  ListChecks,
+  MessageSquare,
+  Plus,
+  Send,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import type {
   BoardMember,
   BoardTask,
+  SubtaskItem,
   TaskCategory,
+  TaskComment,
   TaskPriority,
   TaskStatus,
 } from '../types/board';
@@ -13,11 +28,22 @@ import {
   TASK_CATEGORIES,
   TASK_PRIORITIES,
 } from '../types/board';
-import { formatRelativeTime, validateTaskTitle } from '../utils/boardLogic';
+import {
+  createSafeId,
+  formatRelativeTime,
+  getSubtaskProgress,
+  validateTaskTitle,
+} from '../utils/boardLogic';
+import { Avatar } from './Avatar';
 
 interface TaskDetailDrawerProps {
   task: BoardTask | null;
   members: BoardMember[];
+  comments: TaskComment[];
+  commentsLoading: boolean;
+  currentUserId: string | null;
+  isOwner: boolean;
+  isPreviewMode: boolean;
   canDelete: boolean;
   onClose: () => void;
   onSave: (
@@ -31,18 +57,37 @@ interface TaskDetailDrawerProps {
       assigneeUid: string;
       assigneeName: string;
       dueDate: string;
+      blocked: boolean;
+      blockedReason: string;
+      archived: boolean;
+      subtasks: SubtaskItem[];
     }
   ) => Promise<void> | void;
+  onDuplicate: (task: BoardTask) => Promise<void> | void;
+  onCopy?: (task: BoardTask) => void;
+  onToggleArchive: (task: BoardTask, archived: boolean) => Promise<void> | void;
   onDelete: (task: BoardTask) => Promise<void> | void;
+  onAddComment: (task: BoardTask, text: string) => Promise<void> | void;
+  onDeleteComment: (task: BoardTask, commentId: string) => Promise<void> | void;
 }
 
 export function TaskDetailDrawer({
   task,
   members,
+  comments,
+  commentsLoading,
+  currentUserId,
+  isOwner,
+  isPreviewMode,
   canDelete,
   onClose,
   onSave,
+  onDuplicate,
+  onCopy,
+  onToggleArchive,
   onDelete,
+  onAddComment,
+  onDeleteComment,
 }: TaskDetailDrawerProps) {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -52,9 +97,16 @@ export function TaskDetailDrawer({
   const [assigneeUid, setAssigneeUid] = useState('');
   const [assigneeName, setAssigneeName] = useState('');
   const [dueDate, setDueDate] = useState('');
+  const [blocked, setBlocked] = useState(false);
+  const [blockedReason, setBlockedReason] = useState('');
+  const [subtasks, setSubtasks] = useState<SubtaskItem[]>([]);
+  const [newSubtaskText, setNewSubtaskText] = useState('');
+  const [commentText, setCommentText] = useState('');
+  const [postingComment, setPostingComment] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [justCopied, setJustCopied] = useState(false);
 
   useEffect(() => {
     if (!task) return;
@@ -66,6 +118,11 @@ export function TaskDetailDrawer({
     setAssigneeUid(task.assigneeUid);
     setAssigneeName(task.assigneeName);
     setDueDate(task.dueDate);
+    setBlocked(task.blocked);
+    setBlockedReason(task.blockedReason);
+    setSubtasks(task.subtasks ?? []);
+    setNewSubtaskText('');
+    setCommentText('');
     setError(null);
     setConfirmingDelete(false);
   }, [task]);
@@ -81,6 +138,10 @@ export function TaskDetailDrawer({
 
   if (!task) return null;
 
+  const subtaskStats = getSubtaskProgress(subtasks);
+  const knownAssigneeUids = new Set(members.map((m) => m.uid));
+  const hasLegacyAssignee = assigneeUid && !knownAssigneeUids.has(assigneeUid);
+
   const handleAssigneeChange = (selectedUid: string) => {
     if (!selectedUid) {
       setAssigneeUid('');
@@ -90,6 +151,38 @@ export function TaskDetailDrawer({
     const found = members.find((m) => m.uid === selectedUid);
     setAssigneeUid(selectedUid);
     setAssigneeName(found ? found.displayName : '');
+  };
+
+  const handleAddSubtask = () => {
+    const text = newSubtaskText.trim().slice(0, FIELD_LIMITS.subtaskTextMax);
+    if (!text || subtasks.length >= FIELD_LIMITS.maxSubtasks) return;
+    setSubtasks((prev) => [...prev, { id: createSafeId('sub'), text, done: false }]);
+    setNewSubtaskText('');
+  };
+
+  const handleToggleSubtask = (subId: string) => {
+    setSubtasks((prev) =>
+      prev.map((item) => (item.id === subId ? { ...item, done: !item.done } : item))
+    );
+  };
+
+  const handleDeleteSubtask = (subId: string) => {
+    setSubtasks((prev) => prev.filter((item) => item.id !== subId));
+  };
+
+  const handlePostComment = async () => {
+    const trimmed = commentText.trim();
+    if (!trimmed || postingComment) return;
+    setPostingComment(true);
+    setError(null);
+    try {
+      await onAddComment(task, trimmed);
+      setCommentText('');
+    } catch {
+      setError('Could not post comment. Please try again.');
+    } finally {
+      setPostingComment(false);
+    }
   };
 
   const handleSubmit = async (e: FormEvent) => {
@@ -111,11 +204,37 @@ export function TaskDetailDrawer({
         assigneeUid,
         assigneeName,
         dueDate,
+        blocked,
+        blockedReason: blocked ? blockedReason.trim() : '',
+        archived: task.archived,
+        subtasks,
       });
       onClose();
     } catch {
       setError('Could not save changes. Please try again.');
     } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDuplicateClick = async () => {
+    setSaving(true);
+    try {
+      await onDuplicate(task);
+      onClose();
+    } catch {
+      setError('Could not duplicate task.');
+      setSaving(false);
+    }
+  };
+
+  const handleArchiveClick = async () => {
+    setSaving(true);
+    try {
+      await onToggleArchive(task, !task.archived);
+      onClose();
+    } catch {
+      setError('Could not update archive status.');
       setSaving(false);
     }
   };
@@ -131,9 +250,6 @@ export function TaskDetailDrawer({
     }
   };
 
-  const knownAssigneeUids = new Set(members.map((m) => m.uid));
-  const hasLegacyAssignee = assigneeUid && !knownAssigneeUids.has(assigneeUid);
-
   return (
     <div
       className="fixed inset-0 z-50 flex justify-end bg-slate-950/30 backdrop-blur-[1px]"
@@ -144,29 +260,85 @@ export function TaskDetailDrawer({
         aria-modal="true"
         aria-labelledby="task-detail-heading"
         onClick={(e) => e.stopPropagation()}
-        className="flex h-full w-full max-w-lg flex-col bg-white shadow-xl border-l border-slate-200"
+        className="flex h-full w-full max-w-xl flex-col bg-white shadow-xl border-l border-slate-200"
       >
-        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+        {/* Header */}
+        <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-6 py-4">
           <div className="min-w-0">
-            <h2 id="task-detail-heading" className="text-base font-semibold text-slate-900">
-              Task details
-            </h2>
+            <div className="flex items-center gap-2">
+              <h2 id="task-detail-heading" className="text-base font-semibold text-slate-900">
+                Task details
+              </h2>
+              {task.archived && (
+                <span className="text-xs font-medium text-slate-500">· Archived</span>
+              )}
+            </div>
             <p className="mt-0.5 text-xs text-slate-500">
               Updated {formatRelativeTime(task.updatedAt)}
               {task.updatedByName ? ` by ${task.updatedByName}` : ''}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close task details"
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
-          >
-            <X className="h-5 w-5" aria-hidden="true" />
-          </button>
+
+          <div className="flex items-center gap-1 shrink-0">
+            {onCopy && (
+              <button
+                type="button"
+                onClick={() => {
+                  onCopy(task);
+                  setJustCopied(true);
+                  window.setTimeout(() => setJustCopied(false), 1600);
+                }}
+                title={justCopied ? 'Copied to clipboard' : 'Copy task summary (paste with V)'}
+                aria-label="Copy task"
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition-colors cursor-pointer"
+              >
+                {justCopied ? (
+                  <Check className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+                ) : (
+                  <Copy className="h-4 w-4" aria-hidden="true" />
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={saving}
+              onClick={handleDuplicateClick}
+              title="Duplicate task"
+              aria-label="Duplicate task"
+              className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <CopyPlus className="h-4 w-4" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={handleArchiveClick}
+              title={task.archived ? 'Restore from archive' : 'Archive task'}
+              aria-label={task.archived ? 'Restore from archive' : 'Archive task'}
+              className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              {task.archived ? (
+                <ArchiveRestore className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <Archive className="h-4 w-4" aria-hidden="true" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close task details"
+              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+            >
+              <X className="h-5 w-5" aria-hidden="true" />
+            </button>
+          </div>
         </div>
 
-        <form onSubmit={handleSubmit} className="flex flex-1 flex-col overflow-y-auto px-6 py-5 space-y-5">
+        <form
+          onSubmit={handleSubmit}
+          className="flex flex-1 flex-col overflow-y-auto px-6 py-5 space-y-5"
+        >
+          {/* Title */}
           <div>
             <label htmlFor="detail-title" className="block text-xs font-medium text-slate-700">
               Title
@@ -184,6 +356,7 @@ export function TaskDetailDrawer({
             />
           </div>
 
+          {/* Core metadata grid */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label htmlFor="detail-status" className="block text-xs font-medium text-slate-700">
@@ -253,6 +426,7 @@ export function TaskDetailDrawer({
             </div>
           </div>
 
+          {/* Assignee */}
           <div>
             <label htmlFor="detail-assignee" className="block text-xs font-medium text-slate-700">
               Assignee
@@ -275,6 +449,40 @@ export function TaskDetailDrawer({
             </select>
           </div>
 
+          {/* Blocked flag & reason */}
+          <div className={`rounded-lg border p-3.5 transition-colors ${blocked ? 'border-amber-300 bg-amber-50/50' : 'border-slate-200 bg-slate-50/50'}`}>
+            <label className="flex items-center gap-2.5 text-sm font-medium text-slate-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={blocked}
+                onChange={(e) => setBlocked(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 text-amber-600 focus:ring-amber-600"
+              />
+              <AlertTriangle
+                className={`h-4 w-4 ${blocked ? 'text-amber-700' : 'text-slate-400'}`}
+                aria-hidden="true"
+              />
+              Mark task as blocked
+            </label>
+            {blocked && (
+              <div className="mt-2.5">
+                <label htmlFor="detail-blocked-reason" className="sr-only">
+                  Blocker reason
+                </label>
+                <input
+                  id="detail-blocked-reason"
+                  type="text"
+                  maxLength={FIELD_LIMITS.blockedReasonMax}
+                  value={blockedReason}
+                  onChange={(e) => setBlockedReason(e.target.value)}
+                  placeholder="Short blocker reason (e.g. Waiting on API credentials)"
+                  className="h-9 w-full rounded-md border border-amber-300 bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-amber-600 focus:outline-none focus:ring-2 focus:ring-amber-600/20"
+                />
+              </div>
+            )}
+          </div>
+
+          {/* Notes */}
           <div>
             <div className="flex items-center justify-between">
               <label htmlFor="detail-desc" className="block text-xs font-medium text-slate-700">
@@ -286,7 +494,7 @@ export function TaskDetailDrawer({
             </div>
             <textarea
               id="detail-desc"
-              rows={5}
+              rows={3}
               maxLength={FIELD_LIMITS.taskDescriptionMax}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
@@ -295,12 +503,193 @@ export function TaskDetailDrawer({
             />
           </div>
 
+          {/* Subtask checklist */}
+          <section aria-label="Checklist" className="border-t border-slate-200 pt-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <ListChecks className="h-4 w-4 text-slate-500" aria-hidden="true" />
+                <h3 className="text-xs font-semibold text-slate-800">Checklist</h3>
+              </div>
+              {subtaskStats.total > 0 && (
+                <span className="font-mono text-xs text-slate-500 tabular-nums">
+                  {subtaskStats.completed}/{subtaskStats.total} done
+                </span>
+              )}
+            </div>
+
+            {subtasks.length > 0 && (
+              <ul className="mt-2.5 divide-y divide-slate-100 rounded-lg border border-slate-200">
+                {subtasks.map((item) => (
+                  <li key={item.id} className="flex items-center gap-2.5 px-3 py-2">
+                    <input
+                      type="checkbox"
+                      checked={item.done}
+                      onChange={() => handleToggleSubtask(item.id)}
+                      aria-label={`Mark "${item.text}" ${item.done ? 'incomplete' : 'complete'}`}
+                      className="h-4 w-4 rounded border-slate-300 text-[#2563EB] focus:ring-[#2563EB] cursor-pointer"
+                    />
+                    <span
+                      className={`flex-1 text-xs leading-snug ${
+                        item.done ? 'text-slate-400 line-through' : 'text-slate-800'
+                      }`}
+                    >
+                      {item.text}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteSubtask(item.id)}
+                      aria-label={`Remove subtask "${item.text}"`}
+                      className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-red-700 cursor-pointer"
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            <div className="mt-2.5 flex items-center gap-2">
+              <label htmlFor="new-subtask-input" className="sr-only">
+                Add checklist item
+              </label>
+              <input
+                id="new-subtask-input"
+                type="text"
+                maxLength={FIELD_LIMITS.subtaskTextMax}
+                value={newSubtaskText}
+                onChange={(e) => setNewSubtaskText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleAddSubtask();
+                  }
+                }}
+                disabled={subtasks.length >= FIELD_LIMITS.maxSubtasks}
+                placeholder={
+                  subtasks.length >= FIELD_LIMITS.maxSubtasks
+                    ? 'Maximum 20 subtasks reached'
+                    : 'Add checklist item...'
+                }
+                className="h-9 flex-1 rounded-lg border border-slate-200 px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 disabled:bg-slate-50"
+              />
+              <button
+                type="button"
+                disabled={!newSubtaskText.trim() || subtasks.length >= FIELD_LIMITS.maxSubtasks}
+                onClick={handleAddSubtask}
+                className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-45 cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                Add
+              </button>
+            </div>
+          </section>
+
+          {/* Live comment thread */}
+          <section aria-label="Comments" className="border-t border-slate-200 pt-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <MessageSquare className="h-4 w-4 text-slate-500" aria-hidden="true" />
+                <h3 className="text-xs font-semibold text-slate-800">Comments</h3>
+              </div>
+              <span className="font-mono text-xs text-slate-500 tabular-nums">
+                {comments.length}
+              </span>
+            </div>
+
+            {commentsLoading ? (
+              <div className="mt-3 space-y-2">
+                <div className="h-12 animate-pulse rounded-lg bg-slate-100" />
+                <div className="h-12 animate-pulse rounded-lg bg-slate-100" />
+              </div>
+            ) : comments.length === 0 ? (
+              <p className="mt-2.5 text-xs text-slate-400">
+                No comments yet. Share a status update or question with your team.
+              </p>
+            ) : (
+              <ul className="mt-3 space-y-3">
+                {comments.map((comment) => {
+                  const canDeleteComment =
+                    isPreviewMode || isOwner || comment.authorUid === currentUserId;
+                  return (
+                    <li key={comment.id} className="flex items-start gap-2.5">
+                      <Avatar
+                        name={comment.authorName}
+                        photoURL={comment.authorPhotoURL}
+                        size="sm"
+                      />
+                      <div className="min-w-0 flex-1 rounded-lg bg-slate-50 border border-slate-100 px-3 py-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-baseline gap-2 min-w-0">
+                            <span className="text-xs font-semibold text-slate-900 truncate">
+                              {comment.authorName}
+                            </span>
+                            <span className="font-mono text-[11px] text-slate-400 tabular-nums whitespace-nowrap shrink-0">
+                              {formatRelativeTime(comment.createdAt)}
+                            </span>
+                          </div>
+                          {canDeleteComment && (
+                            <button
+                              type="button"
+                              onClick={() => onDeleteComment(task, comment.id)}
+                              aria-label={`Delete comment by ${comment.authorName}`}
+                              className="rounded p-0.5 text-slate-400 hover:text-red-700 cursor-pointer"
+                            >
+                              <X className="h-3 w-3" aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
+                        <p className="mt-1 text-xs leading-relaxed text-slate-700 whitespace-pre-wrap">
+                          {comment.text}
+                        </p>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+
+            <div className="mt-3 flex items-start gap-2">
+              <label htmlFor="new-comment-input" className="sr-only">
+                Write a comment
+              </label>
+              <textarea
+                id="new-comment-input"
+                rows={2}
+                maxLength={FIELD_LIMITS.commentTextMax}
+                value={commentText}
+                onChange={(e) => setCommentText(e.target.value)}
+                onKeyDown={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                    e.preventDefault();
+                    void handlePostComment();
+                  }
+                }}
+                placeholder="Write a comment for teammates..."
+                className="flex-1 rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
+              />
+              <button
+                type="button"
+                disabled={!commentText.trim() || postingComment}
+                onClick={handlePostComment}
+                aria-label="Post comment"
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-900 px-3 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-40 cursor-pointer shrink-0"
+              >
+                <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                Post
+              </button>
+            </div>
+          </section>
+
           {error && (
-            <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700 border border-red-200">
+            <p
+              role="alert"
+              className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700 border border-red-200"
+            >
               {error}
             </p>
           )}
 
+          {/* Footer actions */}
           <div className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4">
             {canDelete ? (
               confirmingDelete ? (
@@ -328,12 +717,12 @@ export function TaskDetailDrawer({
                   className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium text-red-700 hover:bg-red-50 transition-colors cursor-pointer"
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  Delete task
+                  Delete
                 </button>
               )
             ) : (
               <span className="text-xs text-slate-400">
-                Only the owner or creator can delete
+                Archive anytime · Owner or creator deletes
               </span>
             )}
 

@@ -1,22 +1,29 @@
-import { Share2 } from 'lucide-react';
+import { Keyboard, Share2 } from 'lucide-react';
 
-export type AppView = 'board' | 'activity' | 'members';
+export type AppView = 'board' | 'list' | 'activity' | 'members';
 
 interface TopBarProps {
   activeView: AppView;
   onSelectView: (view: AppView) => void;
   onOpenShare: () => void;
+  onOpenShortcuts: () => void;
 }
 
 const NAV_ITEMS: { id: AppView; label: string }[] = [
   { id: 'board', label: 'Board' },
+  { id: 'list', label: 'List' },
   { id: 'activity', label: 'Activity' },
   { id: 'members', label: 'Members' },
 ];
 
-export function TopBar({ activeView, onSelectView, onOpenShare }: TopBarProps) {
+export function TopBar({
+  activeView,
+  onSelectView,
+  onOpenShare,
+  onOpenShortcuts,
+}: TopBarProps) {
   return (
-    <header className="sticky top-0 z-30 h-14 bg-white border-b border-slate-200">
+    <header className="sticky top-0 z-30 h-14 bg-white border-b border-slate-200 transition-colors">
       <div className="mx-auto flex h-full max-w-[1440px] items-center justify-between gap-2 sm:gap-8 px-3 sm:px-6">
         {/* Zone 1: Single-line Brand Wordmark */}
         <button
@@ -28,7 +35,7 @@ export function TopBar({ activeView, onSelectView, onOpenShare }: TopBarProps) {
         </button>
 
         {/* Zone 2: Clean Single-Line Text Navigation */}
-        <nav aria-label="Workspace views" className="flex items-center gap-3.5 sm:gap-6">
+        <nav aria-label="Workspace views" className="flex items-center gap-3 sm:gap-6">
           {NAV_ITEMS.map((item) => {
             const isActive = activeView === item.id;
             return (
@@ -53,8 +60,17 @@ export function TopBar({ activeView, onSelectView, onOpenShare }: TopBarProps) {
           })}
         </nav>
 
-        {/* Zone 3: Single Primary Action */}
-        <div className="flex items-center shrink-0">
+        {/* Zone 3: Shortcuts legend + Share action */}
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={onOpenShortcuts}
+            aria-label="Keyboard shortcuts"
+            title="Keyboard shortcuts (?)"
+            className="hidden sm:inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
+          >
+            <Keyboard className="h-4 w-4" aria-hidden="true" />
+          </button>
           <button
             type="button"
             onClick={onOpenShare}

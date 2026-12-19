@@ -1,5 +1,6 @@
-import { Plus } from 'lucide-react';
-import { useState, type DragEvent, type FormEvent } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { ArchiveRestore, ChevronDown, ChevronRight, ClipboardPaste, Plus } from 'lucide-react';
+import { useEffect, useState, type DragEvent, type FormEvent } from 'react';
 import type { BoardTask, ColumnDef, TaskCategory, TaskPriority, TaskStatus } from '../types/board';
 import { FIELD_LIMITS, TASK_CATEGORIES, TASK_PRIORITIES } from '../types/board';
 import { validateTaskTitle } from '../utils/boardLogic';
@@ -8,6 +9,9 @@ import { TaskCard } from './TaskCard';
 interface BoardColumnProps {
   column: ColumnDef;
   tasks: BoardTask[];
+  archivedTasks?: BoardTask[];
+  wipLimit?: number;
+  totalInColumn?: number;
   isFilteredEmpty: boolean;
   draggedTaskId: string | null;
   isColumnDragOver: boolean;
@@ -21,6 +25,16 @@ interface BoardColumnProps {
   onColumnDrop: (status: TaskStatus, e: DragEvent<HTMLElement>) => void;
   onOpenDetail: (task: BoardTask) => void;
   onQuickMove: (taskId: string, targetStatus: TaskStatus) => void;
+  onQuickArchive?: (task: BoardTask) => void;
+  onRestoreArchived?: (task: BoardTask) => void;
+  onCopyTask?: (task: BoardTask) => void;
+  onDuplicateTask?: (task: BoardTask) => void;
+  canPaste?: boolean;
+  onPasteTask?: (targetStatus: TaskStatus) => void;
+  isFocused?: boolean;
+  onFocusColumn?: (status: TaskStatus) => void;
+  composerSignal?: number;
+  columnIndex?: number;
   onCreateTask: (input: {
     title: string;
     status: TaskStatus;
@@ -35,9 +49,19 @@ const COLUMN_ACCENT_BAR: Record<TaskStatus, string> = {
   done: 'bg-emerald-700',
 };
 
+const CARD_SPRING = {
+  type: 'spring' as const,
+  stiffness: 420,
+  damping: 34,
+  mass: 0.85,
+};
+
 export function BoardColumn({
   column,
   tasks,
+  archivedTasks = [],
+  wipLimit = 0,
+  totalInColumn,
   isFilteredEmpty,
   draggedTaskId,
   isColumnDragOver,
@@ -51,6 +75,16 @@ export function BoardColumn({
   onColumnDrop,
   onOpenDetail,
   onQuickMove,
+  onQuickArchive,
+  onRestoreArchived,
+  onCopyTask,
+  onDuplicateTask,
+  canPaste = false,
+  onPasteTask,
+  isFocused = false,
+  onFocusColumn,
+  composerSignal = 0,
+  columnIndex,
   onCreateTask,
 }: BoardColumnProps) {
   const [isAdding, setIsAdding] = useState(false);
@@ -59,6 +93,16 @@ export function BoardColumn({
   const [category, setCategory] = useState<TaskCategory>('Product');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [showArchive, setShowArchive] = useState(false);
+
+  useEffect(() => {
+    if (composerSignal > 0) {
+      setIsAdding(true);
+    }
+  }, [composerSignal]);
+
+  const activeCountForWip = totalInColumn ?? tasks.length;
+  const overWip = column.id === 'in_progress' && wipLimit > 0 && activeCountForWip > wipLimit;
 
   const resetComposer = () => {
     setTitle('');
@@ -96,17 +140,21 @@ export function BoardColumn({
     <section
       aria-label={`${column.title} column`}
       data-testid={`column-${column.id}`}
+      tabIndex={-1}
+      onMouseEnter={() => onFocusColumn?.(column.id)}
       onDragOver={(e) => onColumnDragOver(column.id, e)}
       onDragLeave={() => onColumnDragLeave(column.id)}
       onDrop={(e) => onColumnDrop(column.id, e)}
-      className={`flex h-full min-h-[440px] flex-col rounded-xl p-3 transition-colors duration-150 ${
+      className={`group/col rb-column rb-column-${column.id} flex h-full min-h-[440px] flex-col rounded-2xl p-3.5 ${
+        isFocused ? 'rb-column-focused' : ''
+      } ${
         isColumnDragOver
-          ? 'bg-[#EFF6FF] ring-2 ring-[#2563EB]/40'
-          : 'bg-[#F1F3F6]'
+          ? 'ring-2 ring-[#2563EB]/50'
+          : ''
       }`}
     >
       {/* Column header */}
-      <div className="mb-2.5 flex items-start justify-between gap-2 px-1">
+      <div className="mb-3 flex items-start justify-between gap-2 px-1 pt-0.5">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <span
@@ -116,53 +164,202 @@ export function BoardColumn({
             <h2 className="text-sm font-semibold text-slate-900">{column.title}</h2>
             <span
               data-testid={`column-count-${column.id}`}
-              className="font-mono text-xs font-medium text-slate-500 tabular-nums"
+              className={`font-mono text-xs font-medium tabular-nums ${
+                overWip ? 'text-amber-700 font-semibold' : 'text-slate-500'
+              }`}
             >
-              {tasks.length}
+              {column.id === 'in_progress' && wipLimit > 0
+                ? `${tasks.length}/${wipLimit}`
+                : tasks.length}
             </span>
+            {columnIndex !== undefined && (
+              <span
+                aria-hidden="true"
+                className="font-mono text-[10px] text-slate-400 opacity-0 transition-opacity group-hover/col:opacity-100"
+              >
+                {columnIndex}
+              </span>
+            )}
           </div>
-          <p className="mt-0.5 text-xs text-slate-500">{column.description}</p>
+          <p className={`mt-0.5 text-xs ${overWip ? 'text-amber-700 font-medium' : 'text-slate-500'}`}>
+            {overWip ? `Over WIP limit of ${wipLimit}` : column.description}
+          </p>
+        </div>
+
+        {/* Auto-revealing column actions: Paste copied task + Quick add */}
+        <div className="flex items-center gap-1 shrink-0">
+          {onPasteTask && (
+            <button
+              type="button"
+              onClick={() => onPasteTask(column.id)}
+              disabled={!canPaste}
+              aria-label={`Paste task into ${column.title}`}
+              title={canPaste ? `Paste copied task into ${column.title} (V)` : 'Copy a task card first to paste'}
+              className={`inline-flex h-7 w-7 items-center justify-center rounded-lg border border-transparent text-slate-500 transition-all cursor-pointer hover:border-slate-200 hover:bg-white hover:text-slate-900 disabled:pointer-events-none disabled:opacity-0 ${
+                canPaste
+                  ? 'opacity-70 group-hover/col:opacity-100 focus-visible:opacity-100'
+                  : 'opacity-0'
+              }`}
+            >
+              <ClipboardPaste className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setIsAdding(true)}
+            aria-label={`Quick add to ${column.title}`}
+            title={`New task in ${column.title} (N)`}
+            className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-transparent text-slate-500 opacity-0 transition-all hover:border-slate-200 hover:bg-white hover:text-slate-900 group-hover/col:opacity-100 focus-visible:opacity-100 cursor-pointer"
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
         </div>
       </div>
 
       {/* Cards stack */}
-      <div className="flex flex-1 flex-col gap-2">
-        {tasks.length === 0 ? (
-          <div className="flex flex-1 flex-col items-center justify-center rounded-lg border border-dashed border-slate-300/90 px-4 py-10 text-center">
-            <p className="text-xs font-medium text-slate-600">
-              {isFilteredEmpty ? 'No matching tasks' : `No tasks in ${column.title}`}
-            </p>
-            <p className="mt-1 text-xs text-slate-400">
-              {isFilteredEmpty
-                ? 'Adjust filters or drag a card here.'
-                : 'Drag a card here or add one below.'}
-            </p>
-          </div>
-        ) : (
-          tasks.map((task) => (
-            <TaskCard
-              key={task.id}
-              task={task}
-              isDragging={draggedTaskId === task.id}
-              isDropTargetBefore={dropTargetTaskId === task.id && draggedTaskId !== task.id}
-              onDragStart={onCardDragStart}
-              onDragEnd={onCardDragEnd}
-              onDragOverCard={onCardDragOver}
-              onDropOnCard={(targetId, e) => onCardDrop(targetId, column.id, e)}
-              onOpenDetail={onOpenDetail}
-              onQuickMove={onQuickMove}
-            />
-          ))
-        )}
+      <div className="relative flex flex-1 flex-col gap-2">
+        <AnimatePresence mode="popLayout" initial={false}>
+          {tasks.length === 0 ? (
+            <motion.div
+              key={`empty-${column.id}`}
+              layout
+              initial={{ opacity: 0, scale: 0.98 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.98 }}
+              transition={{ duration: 0.18, ease: 'easeOut' }}
+              className="flex flex-1 flex-col items-center justify-center rounded-lg border border-dashed border-slate-300/90 px-4 py-10 text-center"
+            >
+              <p className="text-xs font-medium text-slate-600">
+                {isFilteredEmpty ? 'No matching tasks' : `No tasks in ${column.title}`}
+              </p>
+              <p className="mt-1 text-xs text-slate-400">
+                {isFilteredEmpty
+                  ? 'Adjust filters or drag a card here.'
+                  : 'Drag a card here or add one below.'}
+              </p>
+            </motion.div>
+          ) : (
+            tasks.map((task) => (
+              <motion.div
+                key={task.id}
+                layout
+                layoutId={`task-card-${task.id}`}
+                initial={{ opacity: 0, y: 10, scale: 0.97 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -6, scale: 0.95, transition: { duration: 0.15, ease: 'easeIn' } }}
+                transition={{
+                  layout: CARD_SPRING,
+                  opacity: { duration: 0.18, ease: 'easeOut' },
+                  y: { duration: 0.2, ease: 'easeOut' },
+                  scale: { duration: 0.18, ease: 'easeOut' },
+                }}
+                className={draggedTaskId === task.id ? 'relative z-20' : 'relative z-0'}
+              >
+                <TaskCard
+                  task={task}
+                  isDragging={draggedTaskId === task.id}
+                  isDropTargetBefore={dropTargetTaskId === task.id && draggedTaskId !== task.id}
+                  onDragStart={onCardDragStart}
+                  onDragEnd={onCardDragEnd}
+                  onDragOverCard={onCardDragOver}
+                  onDropOnCard={(targetId, e) => onCardDrop(targetId, column.id, e)}
+                  onOpenDetail={onOpenDetail}
+                  onQuickMove={onQuickMove}
+                  onQuickArchive={column.id === 'done' ? onQuickArchive : undefined}
+                  onCopyTask={onCopyTask}
+                  onDuplicateTask={onDuplicateTask}
+                />
+              </motion.div>
+            ))
+          )}
+        </AnimatePresence>
       </div>
+
+      {/* Collapsible Done Archive */}
+      {column.id === 'done' && archivedTasks.length > 0 && (
+        <div className="mt-3 border-t border-slate-200/80 pt-2.5">
+          <button
+            type="button"
+            aria-expanded={showArchive}
+            onClick={() => setShowArchive((prev) => !prev)}
+            className="flex w-full items-center justify-between rounded-md px-1.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-200/60 hover:text-slate-900 transition-colors cursor-pointer"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              {showArchive ? (
+                <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              Archived
+            </span>
+            <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+              {archivedTasks.length}
+            </span>
+          </button>
+
+          <AnimatePresence initial={false}>
+            {showArchive && (
+              <motion.div
+                key="archive-list"
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={{ opacity: 0, height: 0 }}
+                transition={{ duration: 0.2, ease: 'easeOut' }}
+                className="overflow-hidden"
+              >
+                <ul className="mt-2 space-y-1.5">
+                  <AnimatePresence mode="popLayout" initial={false}>
+                    {archivedTasks.map((item) => (
+                      <motion.li
+                        key={item.id}
+                        layout
+                        initial={{ opacity: 0, y: -4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, scale: 0.96, transition: { duration: 0.14 } }}
+                        transition={{ duration: 0.18, ease: 'easeOut' }}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-slate-200/80 bg-white/80 px-3 py-2"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => onOpenDetail(item)}
+                          className="min-w-0 flex-1 truncate text-left text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                        >
+                          {item.title}
+                        </button>
+                        {onRestoreArchived && (
+                          <button
+                            type="button"
+                            onClick={() => onRestoreArchived(item)}
+                            aria-label={`Restore "${item.title}"`}
+                            title="Restore to Done"
+                            className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-400 hover:bg-slate-100 hover:text-slate-800 cursor-pointer shrink-0"
+                          >
+                            <ArchiveRestore className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        )}
+                      </motion.li>
+                    ))}
+                  </AnimatePresence>
+                </ul>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+      )}
 
       {/* Inline quick-add composer */}
       <div className="mt-3 pt-1">
-        {isAdding ? (
-          <form
-            onSubmit={handleSubmit}
-            className="rounded-lg border border-slate-200 bg-white p-3 space-y-2.5"
-          >
+        <AnimatePresence mode="wait" initial={false}>
+          {isAdding ? (
+            <motion.form
+              key="composer-form"
+              initial={{ opacity: 0, y: 4, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -4, scale: 0.98 }}
+              transition={{ duration: 0.16, ease: 'easeOut' }}
+              onSubmit={handleSubmit}
+              className="rounded-lg border border-slate-200 bg-white p-3 space-y-2.5"
+            >
             <label htmlFor={`add-task-${column.id}`} className="sr-only">
               Task title for {column.title}
             </label>
@@ -229,17 +426,23 @@ export function BoardColumn({
                 {submitting ? 'Adding...' : 'Add task'}
               </button>
             </div>
-          </form>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setIsAdding(true)}
-            className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-200/70 hover:text-slate-900 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
-          >
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Add task to {column.title}</span>
-          </button>
-        )}
+              </motion.form>
+            ) : (
+              <motion.button
+                key="composer-trigger"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.12 }}
+                type="button"
+                onClick={() => setIsAdding(true)}
+                className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-200/70 hover:text-slate-900 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Add task to {column.title}</span>
+              </motion.button>
+            )}
+        </AnimatePresence>
       </div>
     </section>
   );

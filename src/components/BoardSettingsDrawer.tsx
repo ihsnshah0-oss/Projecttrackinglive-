@@ -1,0 +1,403 @@
+import { Check, FileJson, FileSpreadsheet, Globe, Lock, Palette, Trash2, X } from 'lucide-react';
+import { useEffect, useState, type FormEvent } from 'react';
+import type { Board, LinkAccess } from '../types/board';
+import { FIELD_LIMITS } from '../types/board';
+import type { ExportFormat } from '../utils/boardExport';
+import { validateBoardTitle } from '../utils/boardLogic';
+import { BOARD_THEMES, type BoardTheme } from '../utils/theme';
+
+interface BoardSettingsDrawerProps {
+  open: boolean;
+  board: Board;
+  isOwner: boolean;
+  isPreviewMode: boolean;
+  onClose: () => void;
+  onSaveSettings: (updates: {
+    title: string;
+    description: string;
+    wipLimit: number;
+    linkAccess: LinkAccess;
+  }) => Promise<void> | void;
+  onDeleteBoard: () => Promise<void> | void;
+  onExportBoard: (format: ExportFormat) => void;
+  theme: BoardTheme;
+  onChangeTheme: (theme: BoardTheme) => void;
+}
+
+export function BoardSettingsDrawer({
+  open,
+  board,
+  isOwner,
+  isPreviewMode,
+  onClose,
+  onSaveSettings,
+  onDeleteBoard,
+  onExportBoard,
+  theme,
+  onChangeTheme,
+}: BoardSettingsDrawerProps) {
+  const [title, setTitle] = useState(board.title);
+  const [description, setDescription] = useState(board.description);
+  const [wipLimit, setWipLimit] = useState(String(board.wipLimit ?? 0));
+  const [linkAccess, setLinkAccess] = useState<LinkAccess>(board.linkAccess);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+
+  const canEdit = isOwner || isPreviewMode;
+
+  useEffect(() => {
+    if (!open) return;
+    setTitle(board.title);
+    setDescription(board.description);
+    setWipLimit(String(board.wipLimit ?? 0));
+    setLinkAccess(board.linkAccess);
+    setError(null);
+    setConfirmingDelete(false);
+  }, [open, board]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!canEdit) return;
+    const titleErr = validateBoardTitle(title);
+    if (titleErr) {
+      setError(titleErr);
+      return;
+    }
+    const parsedWip = Math.max(
+      0,
+      Math.min(Number.parseInt(wipLimit || '0', 10) || 0, FIELD_LIMITS.wipLimitMax)
+    );
+    setSaving(true);
+    setError(null);
+    try {
+      await onSaveSettings({
+        title: title.trim(),
+        description: description.trim(),
+        wipLimit: parsedWip,
+        linkAccess,
+      });
+      onClose();
+    } catch {
+      setError('Could not update board settings. Please try again.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      await onDeleteBoard();
+      onClose();
+    } catch {
+      setError('Could not delete board. Please try again.');
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex justify-end bg-slate-950/30 backdrop-blur-[1px]"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="board-settings-heading"
+        onClick={(e) => e.stopPropagation()}
+        className="flex h-full w-full max-w-md flex-col border-l border-slate-200 bg-white shadow-xl"
+      >
+        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+          <div>
+            <h2 id="board-settings-heading" className="text-base font-semibold text-slate-900">
+              Board settings
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-500">
+              {canEdit
+                ? 'Manage board details, WIP limits, and sharing rules.'
+                : 'Only the board owner can change these settings.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close board settings"
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+          >
+            <X className="h-5 w-5" aria-hidden="true" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="flex flex-1 flex-col overflow-y-auto px-6 py-5 space-y-5">
+          {/* Switchable visual theme selector */}
+          <div>
+            <div className="flex items-center gap-1.5">
+              <Palette className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+              <p className="text-xs font-medium text-slate-700">Appearance theme</p>
+            </div>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Switch immediately between minimal light, vibrant 3D studio, and dark spatial glass.
+            </p>
+            <div
+              role="radiogroup"
+              aria-label="Board appearance theme"
+              className="mt-2.5 grid grid-cols-1 gap-2"
+            >
+              {BOARD_THEMES.map((option) => {
+                const selected = theme === option.id;
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    onClick={() => onChangeTheme(option.id)}
+                    className={`flex items-center gap-3 rounded-xl border p-2.5 text-left transition-all cursor-pointer ${
+                      selected
+                        ? 'border-[#2563EB] bg-blue-50/40 ring-1 ring-[#2563EB]/25'
+                        : 'border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    {/* Mini 3-column preview swatch */}
+                    <span
+                      aria-hidden="true"
+                      style={{ backgroundColor: option.swatchBg }}
+                      className="flex h-11 w-16 shrink-0 items-center justify-center gap-1 rounded-lg border border-slate-300/60 p-1.5 shadow-inner"
+                    >
+                      {option.swatchAccents.map((accent, idx) => (
+                        <span
+                          key={idx}
+                          style={{ backgroundColor: option.swatchCard }}
+                          className="flex h-full flex-1 flex-col overflow-hidden rounded-[3px] shadow-xs"
+                        >
+                          <span
+                            style={{ backgroundColor: accent }}
+                            className="h-1 w-full shrink-0"
+                          />
+                        </span>
+                      ))}
+                    </span>
+
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-semibold text-slate-900">{option.name}</p>
+                      <p className="mt-0.5 text-[11px] text-slate-500 leading-snug">
+                        {option.description}
+                      </p>
+                    </div>
+
+                    {selected && (
+                      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#2563EB] text-white">
+                        <Check className="h-3 w-3" aria-hidden="true" />
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="border-t border-slate-200 pt-5">
+            <label htmlFor="settings-board-title" className="block text-xs font-medium text-slate-700">
+              Board name
+            </label>
+            <input
+              id="settings-board-title"
+              type="text"
+              disabled={!canEdit}
+              maxLength={FIELD_LIMITS.boardTitleMax}
+              value={title}
+              onChange={(e) => {
+                setTitle(e.target.value);
+                if (error) setError(null);
+              }}
+              className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 disabled:bg-slate-50 disabled:text-slate-500"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="settings-board-desc" className="block text-xs font-medium text-slate-700">
+              Description
+            </label>
+            <textarea
+              id="settings-board-desc"
+              rows={3}
+              disabled={!canEdit}
+              maxLength={FIELD_LIMITS.boardDescriptionMax}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="Explain what this board tracks..."
+              className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 disabled:bg-slate-50 disabled:text-slate-500"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="settings-wip-limit" className="block text-xs font-medium text-slate-700">
+              In Progress WIP limit
+            </label>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Show a subtle warning when active work exceeds this count. Use 0 to disable.
+            </p>
+            <input
+              id="settings-wip-limit"
+              type="number"
+              min={0}
+              max={FIELD_LIMITS.wipLimitMax}
+              disabled={!canEdit}
+              value={wipLimit}
+              onChange={(e) => setWipLimit(e.target.value)}
+              className="mt-2 h-10 w-28 rounded-lg border border-slate-200 px-3 font-mono text-sm tabular-nums text-slate-900 focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 disabled:bg-slate-50 disabled:text-slate-500"
+            />
+          </div>
+
+          <div>
+            <p className="text-xs font-medium text-slate-700">Link access</p>
+            <div className="mt-2 space-y-2">
+              <button
+                type="button"
+                disabled={!canEdit}
+                onClick={() => setLinkAccess('open')}
+                className={`flex w-full items-start gap-3 rounded-lg border p-3 text-left transition-colors cursor-pointer disabled:cursor-default ${
+                  linkAccess === 'open'
+                    ? 'border-[#2563EB] bg-blue-50/40'
+                    : 'border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                <Globe className="mt-0.5 h-4 w-4 shrink-0 text-slate-700" aria-hidden="true" />
+                <div className="min-w-0 flex-1">
+                  <span className="text-sm font-medium text-slate-900">
+                    Anyone with link can update
+                  </span>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Signed-in teammates with the link can join and move tasks.
+                  </p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                disabled={!canEdit}
+                onClick={() => setLinkAccess('restricted')}
+                className={`flex w-full items-start gap-3 rounded-lg border p-3 text-left transition-colors cursor-pointer disabled:cursor-default ${
+                  linkAccess === 'restricted'
+                    ? 'border-[#2563EB] bg-blue-50/40'
+                    : 'border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                <Lock className="mt-0.5 h-4 w-4 shrink-0 text-slate-700" aria-hidden="true" />
+                <div className="min-w-0 flex-1">
+                  <span className="text-sm font-medium text-slate-900">
+                    Existing members only
+                  </span>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Prevents new teammates from joining via link.
+                  </p>
+                </div>
+              </button>
+            </div>
+          </div>
+
+          {/* Backup & export */}
+          <div className="border-t border-slate-200 pt-5">
+            <p className="text-xs font-medium text-slate-700">Backup &amp; export</p>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Download all active and archived tasks as a JSON backup or spreadsheet CSV.
+            </p>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onExportBoard('json')}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+              >
+                <FileJson className="h-3.5 w-3.5 text-[#2563EB]" aria-hidden="true" />
+                Export JSON
+              </button>
+              <button
+                type="button"
+                onClick={() => onExportBoard('csv')}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+                Export CSV
+              </button>
+            </div>
+          </div>
+
+          {!isPreviewMode && isOwner && (
+            <div className="border-t border-slate-200 pt-5">
+              <p className="text-xs font-semibold text-red-700">Danger zone</p>
+              <p className="mt-1 text-xs text-slate-500">
+                Deleting this board removes it from your workspace permanently.
+              </p>
+              {confirmingDelete ? (
+                <div className="mt-3 flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={handleDelete}
+                    className="rounded-lg bg-red-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-red-700 cursor-pointer disabled:opacity-50"
+                  >
+                    Confirm delete board
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmingDelete(false)}
+                    className="rounded-lg px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmingDelete(true)}
+                  className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50 transition-colors cursor-pointer"
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  Delete board
+                </button>
+              )}
+            </div>
+          )}
+
+          {error && (
+            <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+              {error}
+            </p>
+          )}
+
+          <div className="mt-auto flex items-center justify-end gap-2 border-t border-slate-200 pt-4">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+            >
+              {canEdit ? 'Cancel' : 'Close'}
+            </button>
+            {canEdit && (
+              <button
+                type="submit"
+                disabled={saving}
+                className="rounded-lg bg-[#2563EB] px-4 py-2 text-sm font-medium text-white hover:bg-[#1D4ED8] transition-colors disabled:opacity-50 cursor-pointer"
+              >
+                {saving ? 'Saving...' : 'Save settings'}
+              </button>
+            )}
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

@@ -1,5 +1,8 @@
 import type {
   BoardTask,
+  QuickFilterMode,
+  SortMode,
+  SubtaskItem,
   TaskCategory,
   TaskFilterState,
   TaskPriority,
@@ -17,6 +20,12 @@ export const PRIORITY_LABELS: Record<TaskPriority, string> = {
   high: 'High',
   medium: 'Medium',
   low: 'Low',
+};
+
+const PRIORITY_RANK: Record<TaskPriority, number> = {
+  high: 0,
+  medium: 1,
+  low: 2,
 };
 
 export const STATUS_ORDER: TaskStatus[] = ['todo', 'in_progress', 'done'];
@@ -95,6 +104,14 @@ export function isValidFilterCategory(val: string): val is TaskCategory | 'all' 
   return ['all', 'Product', 'Design', 'Engineering', 'QA', 'Ops'].includes(val);
 }
 
+export function isValidQuickFilter(val: string): val is QuickFilterMode {
+  return ['all', 'mine', 'high', 'due_soon', 'blocked'].includes(val);
+}
+
+export function isValidSortMode(val: string): val is SortMode {
+  return ['manual', 'priority', 'due_date', 'updated'].includes(val);
+}
+
 /**
  * Pure filter function powering quick filters, search, category, and assignee controls.
  */
@@ -109,7 +126,7 @@ export function filterTasks(
 
   return tasks.filter((task) => {
     if (query) {
-      const haystack = `${task.title} ${task.description} ${task.assigneeName} ${task.category} ${task.priority}`.toLowerCase();
+      const haystack = `${task.title} ${task.description} ${task.assigneeName} ${task.category} ${task.priority} ${task.blocked ? 'blocked ' + task.blockedReason : ''}`.toLowerCase();
       if (!haystack.includes(query)) return false;
     }
 
@@ -124,6 +141,8 @@ export function filterTasks(
       if (task.priority !== 'high') return false;
     } else if (filters.quickFilter === 'due_soon') {
       if (task.status === 'done' || !isDueSoon(task.dueDate, today, 5)) return false;
+    } else if (filters.quickFilter === 'blocked') {
+      if (!task.blocked) return false;
     }
 
     if (filters.category !== 'all' && task.category !== filters.category) {
@@ -156,9 +175,39 @@ export function hasActiveFilters(filters: TaskFilterState): boolean {
 }
 
 /**
- * Groups tasks by column status and orders each column deterministically by position, then createdAt.
+ * Deterministic sorting within a task list or column.
  */
-export function groupTasksByStatus(tasks: BoardTask[]): Record<TaskStatus, BoardTask[]> {
+export function sortTasks(tasks: BoardTask[], sortMode: SortMode): BoardTask[] {
+  const copy = [...tasks];
+  copy.sort((a, b) => {
+    if (sortMode === 'priority') {
+      const diff = PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority];
+      if (diff !== 0) return diff;
+    } else if (sortMode === 'due_date') {
+      const aHas = Boolean(a.dueDate);
+      const bHas = Boolean(b.dueDate);
+      if (aHas && !bHas) return -1;
+      if (!aHas && bHas) return 1;
+      if (aHas && bHas && a.dueDate !== b.dueDate) {
+        return a.dueDate < b.dueDate ? -1 : 1;
+      }
+    } else if (sortMode === 'updated') {
+      if (a.updatedAt !== b.updatedAt) return b.updatedAt - a.updatedAt;
+    }
+    if (a.position !== b.position) return a.position - b.position;
+    return a.createdAt - b.createdAt;
+  });
+  return copy;
+}
+
+/**
+ * Groups tasks by column status and orders each column according to `sortMode`.
+ * Archived tasks are excluded by default so they live cleanly inside the Done archive.
+ */
+export function groupTasksByStatus(
+  tasks: BoardTask[],
+  sortMode: SortMode = 'manual'
+): Record<TaskStatus, BoardTask[]> {
   const grouped: Record<TaskStatus, BoardTask[]> = {
     todo: [],
     in_progress: [],
@@ -166,17 +215,64 @@ export function groupTasksByStatus(tasks: BoardTask[]): Record<TaskStatus, Board
   };
 
   for (const task of tasks) {
+    if (task.archived) continue;
     grouped[task.status].push(task);
   }
 
   for (const status of STATUS_ORDER) {
-    grouped[status].sort((a, b) => {
-      if (a.position !== b.position) return a.position - b.position;
-      return a.createdAt - b.createdAt;
-    });
+    grouped[status] = sortTasks(grouped[status], sortMode);
   }
 
   return grouped;
+}
+
+export function getArchivedTasks(tasks: BoardTask[]): BoardTask[] {
+  return tasks
+    .filter((t) => t.archived)
+    .sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+export function getBoardProgress(tasks: BoardTask[]): {
+  total: number;
+  todo: number;
+  inProgress: number;
+  done: number;
+  blocked: number;
+  archived: number;
+  completionPercent: number;
+} {
+  let todo = 0;
+  let inProgress = 0;
+  let done = 0;
+  let blocked = 0;
+  let archived = 0;
+
+  for (const task of tasks) {
+    if (task.archived) {
+      archived += 1;
+      continue;
+    }
+    if (task.status === 'todo') todo += 1;
+    else if (task.status === 'in_progress') inProgress += 1;
+    else if (task.status === 'done') done += 1;
+    if (task.blocked && task.status !== 'done') blocked += 1;
+  }
+
+  const total = todo + inProgress + done;
+  const completionPercent = total === 0 ? 0 : Math.round((done / total) * 100);
+  return { total, todo, inProgress, done, blocked, archived, completionPercent };
+}
+
+export function getSubtaskProgress(subtasks: SubtaskItem[]): {
+  completed: number;
+  total: number;
+} {
+  const total = subtasks.length;
+  let completed = 0;
+  for (const item of subtasks) {
+    if (item.done) completed += 1;
+  }
+  return { completed, total };
 }
 
 /**
@@ -198,7 +294,10 @@ export function computeReorder(
     return { nextTasks: tasks, changedTasks: [], movedTask: null };
   }
 
-  const grouped = groupTasksByStatus(tasks.filter((t) => t.id !== taskId));
+  const grouped = groupTasksByStatus(
+    tasks.filter((t) => t.id !== taskId),
+    'manual'
+  );
   const destList = grouped[targetStatus];
   const clampedIndex =
     targetIndex === undefined
@@ -208,6 +307,7 @@ export function computeReorder(
   const updatedMoving: BoardTask = {
     ...moving,
     status: targetStatus,
+    archived: false,
   };
   destList.splice(clampedIndex, 0, updatedMoving);
 
@@ -231,7 +331,7 @@ export function computeReorder(
 
   const nextTasks = tasks.map((t) => {
     const upd = positionUpdates.get(t.id);
-    return upd ? { ...t, status: upd.status, position: upd.position } : t;
+    return upd ? { ...t, status: upd.status, position: upd.position, archived: t.id === taskId ? false : t.archived } : t;
   });
 
   const finalMoved = nextTasks.find((t) => t.id === taskId) ?? null;
@@ -240,10 +340,28 @@ export function computeReorder(
 }
 
 export function getNextPositionForColumn(tasks: BoardTask[], status: TaskStatus): number {
-  const inCol = tasks.filter((t) => t.status === status);
+  const inCol = tasks.filter((t) => !t.archived && t.status === status);
   if (inCol.length === 0) return 1000;
   const maxPos = inCol.reduce((max, t) => Math.max(max, t.position), 0);
   return Math.min(maxPos + 1000, FIELD_LIMITS.positionMax);
+}
+
+export function sanitizeSubtasks(subtasks: SubtaskItem[] | undefined): SubtaskItem[] {
+  if (!Array.isArray(subtasks)) return [];
+  const clean: SubtaskItem[] = [];
+  for (const item of subtasks) {
+    if (clean.length >= FIELD_LIMITS.maxSubtasks) break;
+    const text = String(item?.text ?? '').trim().slice(0, FIELD_LIMITS.subtaskTextMax);
+    if (!text) continue;
+    const id =
+      item?.id && isValidFirestoreId(item.id) ? item.id : createSafeId('sub');
+    clean.push({
+      id,
+      text,
+      done: Boolean(item?.done),
+    });
+  }
+  return clean;
 }
 
 export function sanitizeTaskPayload(input: {
@@ -251,19 +369,65 @@ export function sanitizeTaskPayload(input: {
   description?: string;
   assigneeName?: string;
   dueDate?: string;
+  blocked?: boolean;
+  blockedReason?: string;
+  subtasks?: SubtaskItem[];
 }) {
   const title = input.title.trim().slice(0, FIELD_LIMITS.taskTitleMax);
   const description = (input.description ?? '').trim().slice(0, FIELD_LIMITS.taskDescriptionMax);
   const assigneeName = (input.assigneeName ?? '').trim().slice(0, FIELD_LIMITS.displayNameMax);
   const rawDue = (input.dueDate ?? '').trim();
   const dueDate = DATE_REGEX.test(rawDue) ? rawDue : '';
-  return { title, description, assigneeName, dueDate };
+  const blocked = Boolean(input.blocked);
+  const blockedReason = blocked
+    ? (input.blockedReason ?? '').trim().slice(0, FIELD_LIMITS.blockedReasonMax)
+    : '';
+  const subtasks = sanitizeSubtasks(input.subtasks);
+  return { title, description, assigneeName, dueDate, blocked, blockedReason, subtasks };
 }
 
-export function sanitizeBoardPayload(input: { title: string; description?: string }) {
+export function sanitizeBoardPayload(input: {
+  title: string;
+  description?: string;
+  wipLimit?: number;
+}) {
+  const rawWip = Number(input.wipLimit ?? 0);
+  const wipLimit = Number.isFinite(rawWip)
+    ? Math.max(0, Math.min(Math.round(rawWip), FIELD_LIMITS.wipLimitMax))
+    : 0;
   return {
     title: input.title.trim().slice(0, FIELD_LIMITS.boardTitleMax),
     description: (input.description ?? '').trim().slice(0, FIELD_LIMITS.boardDescriptionMax),
+    wipLimit,
+  };
+}
+
+export function duplicateTaskDraft(
+  source: BoardTask,
+  newId: string,
+  creatorUid: string,
+  creatorName: string,
+  nextPosition: number,
+  nowMs: number = Date.now()
+): BoardTask {
+  const suffix = ' (Copy)';
+  const baseTitle = source.title.slice(0, FIELD_LIMITS.taskTitleMax - suffix.length);
+  return {
+    ...source,
+    id: newId,
+    title: `${baseTitle}${suffix}`,
+    position: nextPosition,
+    archived: false,
+    subtasks: source.subtasks.map((s) => ({
+      id: createSafeId('sub'),
+      text: s.text,
+      done: false,
+    })),
+    createdBy: creatorUid,
+    updatedBy: creatorUid,
+    updatedByName: creatorName,
+    createdAt: nowMs,
+    updatedAt: nowMs,
   };
 }
 
@@ -289,9 +453,24 @@ export function isValidFirestoreId(id: string): boolean {
   return id.length >= 1 && id.length <= FIELD_LIMITS.idMax && ID_REGEX.test(id);
 }
 
-export function buildShareUrl(origin: string, pathname: string, boardId: string): string {
+export function buildShareUrl(
+  origin: string,
+  pathname: string,
+  boardId: string,
+  filters?: TaskFilterState,
+  sortMode?: SortMode
+): string {
   const url = new URL(pathname || '/', origin);
   url.searchParams.set('board', boardId);
+  if (filters) {
+    if (filters.search.trim()) url.searchParams.set('q', filters.search.trim().slice(0, 80));
+    if (filters.quickFilter !== 'all') url.searchParams.set('qf', filters.quickFilter);
+    if (filters.category !== 'all') url.searchParams.set('cat', filters.category);
+    if (filters.assignee !== 'all') url.searchParams.set('asg', filters.assignee.slice(0, 80));
+  }
+  if (sortMode && sortMode !== 'manual') {
+    url.searchParams.set('sort', sortMode);
+  }
   return url.toString();
 }
 
@@ -301,6 +480,28 @@ export function readBoardIdFromSearch(search: string): string | null {
   if (!boardId) return null;
   const trimmed = boardId.trim();
   return isValidFirestoreId(trimmed) ? trimmed : null;
+}
+
+export function readViewStateFromSearch(search: string): {
+  filters: TaskFilterState;
+  sortMode: SortMode;
+} {
+  const params = new URLSearchParams(search);
+  const rawSearch = (params.get('q') ?? '').slice(0, 80);
+  const rawQf = params.get('qf') ?? 'all';
+  const rawCat = params.get('cat') ?? 'all';
+  const rawAsg = (params.get('asg') ?? 'all').slice(0, 80);
+  const rawSort = params.get('sort') ?? 'manual';
+
+  return {
+    filters: {
+      search: rawSearch,
+      quickFilter: isValidQuickFilter(rawQf) ? rawQf : 'all',
+      category: isValidFilterCategory(rawCat) ? rawCat : 'all',
+      assignee: rawAsg || 'all',
+    },
+    sortMode: isValidSortMode(rawSort) ? rawSort : 'manual',
+  };
 }
 
 export function getAdjacentStatus(
@@ -316,6 +517,7 @@ export function getAdjacentStatus(
 export function getUniqueAssignees(tasks: BoardTask[]): string[] {
   const set = new Set<string>();
   for (const t of tasks) {
+    if (t.archived) continue;
     const name = t.assigneeName.trim();
     if (name) set.add(name);
   }

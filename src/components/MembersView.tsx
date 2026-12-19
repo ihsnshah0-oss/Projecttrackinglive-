@@ -23,6 +23,7 @@ export function MembersView({
 }: MembersViewProps) {
   const countsByMember = new Map<string, { open: number; done: number }>();
   for (const task of tasks) {
+    if (task.archived) continue;
     const key = task.assigneeUid || task.assigneeName;
     if (!key) continue;
     const prev = countsByMember.get(key) ?? { open: 0, done: 0 };

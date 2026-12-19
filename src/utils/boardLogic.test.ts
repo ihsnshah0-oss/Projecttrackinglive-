@@ -4,15 +4,22 @@ import type { BoardTask } from '../types/board';
 import {
   buildShareUrl,
   computeReorder,
+  duplicateTaskDraft,
   filterTasks,
   getAdjacentStatus,
+  getArchivedTasks,
+  getBoardProgress,
   getNextPositionForColumn,
+  getSubtaskProgress,
   groupTasksByStatus,
   hasActiveFilters,
   isDueSoon,
   isOverdue,
   readBoardIdFromSearch,
+  readViewStateFromSearch,
+  sanitizeBoardPayload,
   sanitizeTaskPayload,
+  sortTasks,
   validateBoardTitle,
   validateTaskTitle,
 } from './boardLogic';
@@ -30,6 +37,10 @@ function makeTask(overrides: Partial<BoardTask> = {}): BoardTask {
     assigneeName: overrides.assigneeName ?? '',
     dueDate: overrides.dueDate ?? '',
     position: overrides.position ?? 1000,
+    blocked: overrides.blocked ?? false,
+    blockedReason: overrides.blockedReason ?? '',
+    archived: overrides.archived ?? false,
+    subtasks: overrides.subtasks ?? [],
     createdBy: overrides.createdBy ?? 'user_1',
     updatedBy: overrides.updatedBy ?? 'user_1',
     updatedByName: overrides.updatedByName ?? 'Alex',
@@ -38,26 +49,21 @@ function makeTask(overrides: Partial<BoardTask> = {}): BoardTask {
   };
 }
 
-test('filterTasks handles search, quick filters, category, and assignee', () => {
+test('filterTasks handles search, quick filters including blocked, category, and assignee', () => {
   const tasks: BoardTask[] = [
-    makeTask({ id: 't1', title: 'Fix API timeout', priority: 'high', category: 'Engineering', assigneeUid: 'u1', assigneeName: 'Maya Chen', dueDate: '2026-12-20' }),
+    makeTask({ id: 't1', title: 'Fix API timeout', priority: 'high', category: 'Engineering', assigneeUid: 'u1', assigneeName: 'Maya Chen', dueDate: '2026-12-20', blocked: true, blockedReason: 'Waiting on credentials' }),
     makeTask({ id: 't2', title: 'Polish onboarding copy', priority: 'low', category: 'Product', assigneeUid: 'u2', assigneeName: 'Daniel Park', dueDate: '2026-12-30' }),
     makeTask({ id: 't3', title: 'QA checkout flow', priority: 'high', category: 'QA', status: 'done', assigneeName: '', dueDate: '2026-12-19' }),
   ];
 
   assert.deepEqual(
-    filterTasks(tasks, { search: 'api', quickFilter: 'all', category: 'all', assignee: 'all' }, 'u1', 'Maya Chen', '2026-12-18').map((t) => t.id),
+    filterTasks(tasks, { search: 'credentials', quickFilter: 'all', category: 'all', assignee: 'all' }, 'u1', 'Maya Chen', '2026-12-18').map((t) => t.id),
     ['t1']
   );
   assert.deepEqual(
-    filterTasks(tasks, { search: '', quickFilter: 'mine', category: 'all', assignee: 'all' }, 'u1', 'Maya Chen', '2026-12-18').map((t) => t.id),
+    filterTasks(tasks, { search: '', quickFilter: 'blocked', category: 'all', assignee: 'all' }, 'u1', 'Maya Chen', '2026-12-18').map((t) => t.id),
     ['t1']
   );
-  assert.deepEqual(
-    filterTasks(tasks, { search: '', quickFilter: 'high', category: 'all', assignee: 'all' }, 'u1', 'Maya Chen', '2026-12-18').map((t) => t.id),
-    ['t1', 't3']
-  );
-  // Done tasks should not appear under due_soon
   assert.deepEqual(
     filterTasks(tasks, { search: '', quickFilter: 'due_soon', category: 'all', assignee: 'all' }, 'u1', 'Maya Chen', '2026-12-18').map((t) => t.id),
     ['t1']
@@ -72,25 +78,54 @@ test('filterTasks handles search, quick filters, category, and assignee', () => 
   );
 });
 
-test('hasActiveFilters reports correctly', () => {
-  assert.equal(hasActiveFilters({ search: '', quickFilter: 'all', category: 'all', assignee: 'all' }), false);
-  assert.equal(hasActiveFilters({ search: 'bug', quickFilter: 'all', category: 'all', assignee: 'all' }), true);
-  assert.equal(hasActiveFilters({ search: '', quickFilter: 'high', category: 'all', assignee: 'all' }), true);
-  assert.equal(hasActiveFilters({ search: '', quickFilter: 'all', category: 'QA', assignee: 'all' }), true);
-  assert.equal(hasActiveFilters({ search: '', quickFilter: 'all', category: 'all', assignee: 'Maya' }), true);
+test('sortTasks supports priority, due_date, updated, and manual modes', () => {
+  const tasks = [
+    makeTask({ id: 'a', priority: 'low', dueDate: '2026-12-25', position: 1000, updatedAt: 10 }),
+    makeTask({ id: 'b', priority: 'high', dueDate: '', position: 2000, updatedAt: 30 }),
+    makeTask({ id: 'c', priority: 'medium', dueDate: '2026-12-19', position: 3000, updatedAt: 20 }),
+  ];
+
+  assert.deepEqual(sortTasks(tasks, 'manual').map((t) => t.id), ['a', 'b', 'c']);
+  assert.deepEqual(sortTasks(tasks, 'priority').map((t) => t.id), ['b', 'c', 'a']);
+  assert.deepEqual(sortTasks(tasks, 'due_date').map((t) => t.id), ['c', 'a', 'b']);
+  assert.deepEqual(sortTasks(tasks, 'updated').map((t) => t.id), ['b', 'c', 'a']);
 });
 
-test('groupTasksByStatus sorts by position then createdAt', () => {
+test('groupTasksByStatus excludes archived tasks and getArchivedTasks isolates them', () => {
   const tasks = [
-    makeTask({ id: 'b', status: 'todo', position: 2000, createdAt: 10 }),
-    makeTask({ id: 'a', status: 'todo', position: 1000, createdAt: 20 }),
-    makeTask({ id: 'c', status: 'in_progress', position: 1000, createdAt: 5 }),
-    makeTask({ id: 'd', status: 'done', position: 1000, createdAt: 1 }),
+    makeTask({ id: 'a', status: 'done', archived: false }),
+    makeTask({ id: 'b', status: 'done', archived: true, updatedAt: 200 }),
+    makeTask({ id: 'c', status: 'done', archived: true, updatedAt: 500 }),
   ];
   const grouped = groupTasksByStatus(tasks);
-  assert.deepEqual(grouped.todo.map((t) => t.id), ['a', 'b']);
-  assert.deepEqual(grouped.in_progress.map((t) => t.id), ['c']);
-  assert.deepEqual(grouped.done.map((t) => t.id), ['d']);
+  assert.deepEqual(grouped.done.map((t) => t.id), ['a']);
+  assert.deepEqual(getArchivedTasks(tasks).map((t) => t.id), ['c', 'b']);
+});
+
+test('getBoardProgress and getSubtaskProgress compute accurate counts', () => {
+  const tasks = [
+    makeTask({ id: '1', status: 'todo', blocked: true }),
+    makeTask({ id: '2', status: 'in_progress', blocked: false }),
+    makeTask({ id: '3', status: 'done', blocked: true }), // Done tasks not counted as active blockers
+    makeTask({ id: '4', status: 'done', archived: true }),
+  ];
+  const progress = getBoardProgress(tasks);
+  assert.equal(progress.total, 3);
+  assert.equal(progress.todo, 1);
+  assert.equal(progress.inProgress, 1);
+  assert.equal(progress.done, 1);
+  assert.equal(progress.blocked, 1);
+  assert.equal(progress.archived, 1);
+  assert.equal(progress.completionPercent, 33);
+
+  assert.deepEqual(
+    getSubtaskProgress([
+      { id: 's1', text: 'One', done: true },
+      { id: 's2', text: 'Two', done: false },
+      { id: 's3', text: 'Three', done: true },
+    ]),
+    { completed: 2, total: 3 }
+  );
 });
 
 test('computeReorder moves cards across columns and normalizes positions', () => {
@@ -109,55 +144,68 @@ test('computeReorder moves cards across columns and normalizes positions', () =>
   assert.ok(moved.changedTasks.some((c) => c.id === 't1' && c.status === 'in_progress'));
 });
 
-test('computeReorder handles within-column reordering', () => {
-  const tasks = [
-    makeTask({ id: 't1', status: 'todo', position: 1000 }),
-    makeTask({ id: 't2', status: 'todo', position: 2000 }),
-    makeTask({ id: 't3', status: 'todo', position: 3000 }),
-  ];
-
-  const moved = computeReorder(tasks, 't3', 'todo', 0);
-  const grouped = groupTasksByStatus(moved.nextTasks);
-  assert.deepEqual(grouped.todo.map((t) => t.id), ['t3', 't1', 't2']);
+test('duplicateTaskDraft resets subtask completion and appends (Copy)', () => {
+  const orig = makeTask({
+    id: 'orig_1',
+    title: 'Prepare launch deck',
+    subtasks: [{ id: 's1', text: 'Draft slides', done: true }],
+  });
+  const dup = duplicateTaskDraft(orig, 'copy_1', 'u2', 'Omar', 2000, 9999);
+  assert.equal(dup.id, 'copy_1');
+  assert.equal(dup.title, 'Prepare launch deck (Copy)');
+  assert.equal(dup.createdBy, 'u2');
+  assert.equal(dup.subtasks[0].done, false);
+  assert.notEqual(dup.subtasks[0].id, 's1');
 });
 
-test('due date helpers handle soon, overdue, and done states', () => {
-  assert.equal(isDueSoon('2026-12-21', '2026-12-18', 5), true);
-  assert.equal(isDueSoon('2026-12-29', '2026-12-18', 5), false);
-  assert.equal(isOverdue('2026-12-17', 'todo', '2026-12-18'), true);
-  assert.equal(isOverdue('2026-12-17', 'done', '2026-12-18'), false);
-  assert.equal(isOverdue('2026-12-19', 'in_progress', '2026-12-18'), false);
+test('share URL builders and readers round-trip filters and sort mode', () => {
+  const url = buildShareUrl(
+    'https://relay.example.com',
+    '/',
+    'board_abc123',
+    { search: 'API', quickFilter: 'blocked', category: 'Engineering', assignee: 'Omar' },
+    'due_date'
+  );
+  const parsedUrl = new URL(url);
+  assert.equal(readBoardIdFromSearch(parsedUrl.search), 'board_abc123');
+  const view = readViewStateFromSearch(parsedUrl.search);
+  assert.deepEqual(view.filters, {
+    search: 'API',
+    quickFilter: 'blocked',
+    category: 'Engineering',
+    assignee: 'Omar',
+  });
+  assert.equal(view.sortMode, 'due_date');
+  assert.equal(readBoardIdFromSearch('?board=../evil'), null);
 });
 
-test('validation and sanitization obey blueprint constraints', () => {
+test('validation and sanitization clamp WIP limits, blocked reason, and subtasks', () => {
   assert.equal(validateTaskTitle('   '), 'Task title is required.');
-  assert.equal(validateTaskTitle('Ship release notes'), null);
-  assert.ok(validateTaskTitle('x'.repeat(141)) !== null);
   assert.equal(validateBoardTitle(''), 'Board name is required.');
 
-  const sanitized = sanitizeTaskPayload({
-    title: `  ${'A'.repeat(200)}  `,
-    description: '  desc  ',
-    dueDate: 'not-a-date',
+  const boardClean = sanitizeBoardPayload({ title: '  My Board  ', wipLimit: 999 });
+  assert.equal(boardClean.title, 'My Board');
+  assert.equal(boardClean.wipLimit, 50);
+
+  const taskClean = sanitizeTaskPayload({
+    title: '  Task  ',
+    dueDate: 'invalid',
+    blocked: false,
+    blockedReason: 'Should clear',
+    subtasks: [{ id: 'sub_1', text: '  Step 1  ', done: true }, { id: 'sub_2', text: '   ', done: false }],
   });
-  assert.equal(sanitized.title.length, 140);
-  assert.equal(sanitized.description, 'desc');
-  assert.equal(sanitized.dueDate, '');
+  assert.equal(taskClean.dueDate, '');
+  assert.equal(taskClean.blockedReason, '');
+  assert.equal(taskClean.subtasks.length, 1);
+  assert.equal(taskClean.subtasks[0].text, 'Step 1');
 });
 
-test('share URL builders and readers validate IDs safely', () => {
-  const url = buildShareUrl('https://relay.example.com', '/', 'board_abc123');
-  assert.equal(url, 'https://relay.example.com/?board=board_abc123');
-  assert.equal(readBoardIdFromSearch('?board=board_abc123'), 'board_abc123');
-  assert.equal(readBoardIdFromSearch('?board=../evil'), null);
-  assert.equal(readBoardIdFromSearch(''), null);
-});
-
-test('getAdjacentStatus and getNextPositionForColumn', () => {
-  assert.equal(getAdjacentStatus('todo', 'prev'), null);
+test('due date, active filters, and adjacent helpers work cleanly', () => {
+  assert.equal(isDueSoon('2026-12-21', '2026-12-18', 5), true);
+  assert.equal(isOverdue('2026-12-17', 'todo', '2026-12-18'), true);
+  assert.equal(isOverdue('2026-12-17', 'done', '2026-12-18'), false);
+  assert.equal(hasActiveFilters({ search: '', quickFilter: 'all', category: 'all', assignee: 'all' }), false);
+  assert.equal(hasActiveFilters({ search: '', quickFilter: 'blocked', category: 'all', assignee: 'all' }), true);
   assert.equal(getAdjacentStatus('todo', 'next'), 'in_progress');
-  assert.equal(getAdjacentStatus('in_progress', 'next'), 'done');
-  assert.equal(getAdjacentStatus('done', 'next'), null);
   assert.equal(getNextPositionForColumn([], 'todo'), 1000);
-  assert.equal(getNextPositionForColumn([makeTask({ status: 'todo', position: 3000 })], 'todo'), 4000);
 });

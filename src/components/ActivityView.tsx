@@ -13,6 +13,9 @@ const ACTION_LABEL: Record<BoardActivity['action'], string> = {
   updated: 'Updated',
   deleted: 'Deleted',
   joined: 'Joined',
+  archived: 'Archived',
+  commented: 'Commented on',
+  duplicated: 'Duplicated',
 };
 
 export function ActivityView({ items, loading }: ActivityViewProps) {
