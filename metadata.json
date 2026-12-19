@@ -1,0 +1,6 @@
+{
+  "name": "RelayBoard",
+  "description": "Lightweight real-time project board with three draggable columns, quick filters, and a shareable teammate link.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

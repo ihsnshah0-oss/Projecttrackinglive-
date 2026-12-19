@@ -1,0 +1,343 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitive helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOptionalString(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function isValidDateString(val) {
+      return val is string && val.size() <= 10 && val.matches('^$|^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    // Relational Master Gate helpers
+    function boardPath(boardId) {
+      return /databases/$(database)/documents/boards/$(boardId);
+    }
+
+    function memberPath(boardId, uid) {
+      return /databases/$(database)/documents/boards/$(boardId)/members/$(uid);
+    }
+
+    function isBoardOwner(boardId) {
+      return exists(boardPath(boardId)) && get(boardPath(boardId)).data.ownerId == request.auth.uid;
+    }
+
+    function isBoardOwnerAfter(boardId) {
+      return existsAfter(boardPath(boardId)) && getAfter(boardPath(boardId)).data.ownerId == request.auth.uid;
+    }
+
+    function isBoardMember(boardId) {
+      return exists(memberPath(boardId, request.auth.uid));
+    }
+
+    function isBoardMemberAfter(boardId) {
+      return existsAfter(memberPath(boardId, request.auth.uid));
+    }
+
+    function isBoardMemberOrOwner(boardId) {
+      return isBoardOwner(boardId) || isBoardMember(boardId);
+    }
+
+    function isBoardOpen(boardId) {
+      return exists(boardPath(boardId)) && get(boardPath(boardId)).data.linkAccess == 'open';
+    }
+
+    // Entity validation blueprints (never reference existing() or diff())
+    function isValidPrivateUserInfo(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'photoURL', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && isNonEmptyString(data.displayName, 80)
+        && isOptionalString(data.photoURL, 500)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBoard(data) {
+      return data.keys().hasAll(['id', 'title', 'description', 'ownerId', 'linkAccess', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'description', 'ownerId', 'linkAccess', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isNonEmptyString(data.title, 80)
+        && isOptionalString(data.description, 240)
+        && isValidId(data.ownerId)
+        && data.linkAccess in ['open', 'restricted']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBoardMember(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'photoURL', 'role', 'joinedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'photoURL', 'role', 'joinedAt'])
+        && isValidId(data.uid)
+        && isNonEmptyString(data.displayName, 80)
+        && isOptionalString(data.photoURL, 500)
+        && data.role in ['owner', 'member']
+        && data.joinedAt is timestamp;
+    }
+
+    function isValidBoardRef(data) {
+      return data.keys().hasAll(['boardId', 'title', 'role', 'joinedAt'])
+        && data.keys().hasOnly(['boardId', 'title', 'role', 'joinedAt'])
+        && isValidId(data.boardId)
+        && isNonEmptyString(data.title, 80)
+        && data.role in ['owner', 'member']
+        && data.joinedAt is timestamp;
+    }
+
+    function isValidBoardTask(data) {
+      return data.keys().hasAll([
+          'id', 'boardId', 'title', 'description', 'status', 'priority',
+          'category', 'assigneeUid', 'assigneeName', 'dueDate', 'position',
+          'createdBy', 'updatedBy', 'updatedByName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'boardId', 'title', 'description', 'status', 'priority',
+          'category', 'assigneeUid', 'assigneeName', 'dueDate', 'position',
+          'createdBy', 'updatedBy', 'updatedByName', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.boardId)
+        && isNonEmptyString(data.title, 140)
+        && isOptionalString(data.description, 1200)
+        && data.status in ['todo', 'in_progress', 'done']
+        && data.priority in ['low', 'medium', 'high']
+        && data.category in ['Product', 'Design', 'Engineering', 'QA', 'Ops']
+        && isOptionalString(data.assigneeUid, 128)
+        && isOptionalString(data.assigneeName, 80)
+        && isValidDateString(data.dueDate)
+        && data.position is number && data.position >= 0 && data.position <= 10000000
+        && isValidId(data.createdBy)
+        && isValidId(data.updatedBy)
+        && isOptionalString(data.updatedByName, 80)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBoardActivity(data) {
+      return data.keys().hasAll([
+          'id', 'boardId', 'taskId', 'taskTitle', 'actorUid',
+          'actorName', 'action', 'detail', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'boardId', 'taskId', 'taskTitle', 'actorUid',
+          'actorName', 'action', 'detail', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.boardId)
+        && isOptionalString(data.taskId, 128)
+        && isOptionalString(data.taskTitle, 140)
+        && isValidId(data.actorUid)
+        && isNonEmptyString(data.actorName, 80)
+        && data.action in ['created', 'moved', 'updated', 'deleted', 'joined']
+        && isOptionalString(data.detail, 160)
+        && data.createdAt is timestamp;
+    }
+
+    // 1. Private User Info (Strict PII isolation)
+    match /users/{userId}/private/{docId} {
+      allow get: if isSignedIn() && isValidId(userId) && docId == 'info' && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidId(userId)
+        && docId == 'info'
+        && request.auth.uid == userId
+        && isValidPrivateUserInfo(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(userId)
+        && docId == 'info'
+        && request.auth.uid == userId
+        && isValidPrivateUserInfo(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'photoURL', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(userId) && docId == 'info' && request.auth.uid == userId;
+    }
+
+    // 2. Per-user Board Refs (Scoped board switcher index)
+    match /users/{userId}/boardRefs/{boardId} {
+      allow get: if isSignedIn() && isValidId(userId) && isValidId(boardId) && request.auth.uid == userId;
+      allow list: if isSignedIn() && request.auth.uid == userId;
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isValidId(boardId)
+        && request.auth.uid == userId
+        && isValidBoardRef(incoming())
+        && incoming().boardId == boardId
+        && incoming().joinedAt == request.time
+        && (
+          (incoming().role == 'owner' && isBoardOwnerAfter(boardId))
+          || (incoming().role == 'member' && isBoardMemberAfter(boardId))
+        );
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isValidId(boardId)
+        && request.auth.uid == userId
+        && isValidBoardRef(incoming())
+        && incoming().boardId == existing().boardId
+        && incoming().role == existing().role
+        && incoming().joinedAt == existing().joinedAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title']);
+      allow delete: if isVerified() && isValidId(userId) && isValidId(boardId) && request.auth.uid == userId;
+    }
+
+    // 3. Boards
+    match /boards/{boardId} {
+      allow get: if isSignedIn()
+        && isValidId(boardId)
+        && (
+          existing().ownerId == request.auth.uid
+          || isBoardMember(boardId)
+          || existing().linkAccess == 'open'
+        );
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(boardId)
+        && isValidBoard(incoming())
+        && incoming().id == boardId
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(boardId)
+        && isValidBoard(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existing().ownerId == request.auth.uid
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['linkAccess', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'linkAccess', 'updatedAt'])
+        );
+      allow delete: if isVerified() && isValidId(boardId) && existing().ownerId == request.auth.uid;
+
+      // 4. Board Members (no email PII stored)
+      match /members/{memberId} {
+        allow get: if isSignedIn() && isValidId(boardId) && isValidId(memberId) && (isBoardMemberOrOwner(boardId) || memberId == request.auth.uid);
+        allow list: if isSignedIn() && isBoardMemberOrOwner(boardId);
+        allow create: if isVerified()
+          && isValidId(boardId)
+          && isValidId(memberId)
+          && isValidBoardMember(incoming())
+          && incoming().uid == memberId
+          && incoming().uid == request.auth.uid
+          && incoming().joinedAt == request.time
+          && (
+            (incoming().role == 'owner' && isBoardOwnerAfter(boardId))
+            || (incoming().role == 'member' && isBoardOpen(boardId))
+          );
+        allow update: if isVerified()
+          && isValidId(boardId)
+          && isValidId(memberId)
+          && isValidBoardMember(incoming())
+          && request.auth.uid == memberId
+          && incoming().uid == existing().uid
+          && incoming().role == existing().role
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL']);
+        allow delete: if isVerified()
+          && isValidId(boardId)
+          && isValidId(memberId)
+          && (
+            (request.auth.uid == memberId && existing().role != 'owner')
+            || (isBoardOwner(boardId) && existing().role != 'owner')
+          );
+      }
+
+      // 5. Board Tasks
+      match /tasks/{taskId} {
+        allow get: if isSignedIn() && isValidId(boardId) && isValidId(taskId) && isBoardMemberOrOwner(boardId);
+        allow list: if isSignedIn() && isBoardMemberOrOwner(boardId);
+        allow create: if isVerified()
+          && isValidId(boardId)
+          && isValidId(taskId)
+          && isValidBoardTask(incoming())
+          && incoming().id == taskId
+          && incoming().boardId == boardId
+          && incoming().createdBy == request.auth.uid
+          && incoming().updatedBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isBoardMemberOrOwner(boardId);
+        allow update: if isVerified()
+          && isValidId(boardId)
+          && isValidId(taskId)
+          && isValidBoardTask(incoming())
+          && incoming().id == existing().id
+          && incoming().boardId == existing().boardId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedBy == request.auth.uid
+          && incoming().updatedAt == request.time
+          && isBoardMemberOrOwner(boardId)
+          && (
+            // Action: Move card across/within columns (any board teammate)
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'position', 'updatedBy', 'updatedByName', 'updatedAt'])
+            // Action: Update task details (any board teammate collaborating)
+            || incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'description', 'status', 'priority', 'category',
+              'assigneeUid', 'assigneeName', 'dueDate', 'position',
+              'updatedBy', 'updatedByName', 'updatedAt'
+            ])
+          );
+        allow delete: if isVerified()
+          && isValidId(boardId)
+          && isValidId(taskId)
+          && (isBoardOwner(boardId) || existing().createdBy == request.auth.uid);
+      }
+
+      // 6. Board Activity (Immutable audit feed)
+      match /activity/{activityId} {
+        allow get: if isSignedIn() && isValidId(boardId) && isValidId(activityId) && isBoardMemberOrOwner(boardId);
+        allow list: if isSignedIn() && isBoardMemberOrOwner(boardId);
+        allow create: if isVerified()
+          && isValidId(boardId)
+          && isValidId(activityId)
+          && isValidBoardActivity(incoming())
+          && incoming().id == activityId
+          && incoming().boardId == boardId
+          && incoming().actorUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && (isBoardMemberOrOwner(boardId) || (incoming().action == 'joined' && isBoardOpen(boardId)));
+        allow update: if false;
+        allow delete: if isVerified() && isValidId(boardId) && isValidId(activityId) && isBoardOwner(boardId);
+      }
+    }
+  }
+}
