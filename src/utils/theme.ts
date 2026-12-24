@@ -1,9 +1,9 @@
 import type { BoardTask } from '../types/board';
 import { PRIORITY_LABELS, STATUS_LABELS } from './boardLogic';
 
-export type BoardTheme = 'classic' | 'studio' | 'spatial';
+export type BoardTheme = 'neon' | 'classic' | 'studio' | 'spatial';
 
-export const THEME_STORAGE_KEY = 'relayboard.theme';
+export const THEME_STORAGE_KEY = 'syncboard.theme.v1';
 
 export interface ThemeOption {
   id: BoardTheme;
@@ -15,6 +15,14 @@ export interface ThemeOption {
 }
 
 export const BOARD_THEMES: ThemeOption[] = [
+  {
+    id: 'neon',
+    name: 'Neon Pulse',
+    description: 'Glowing neon borders, vivid halos, and electric dark boxes.',
+    swatchBg: '#040712',
+    swatchCard: '#0c1328',
+    swatchAccents: ['#00f0ff', '#e040fb', '#00ff9d'],
+  },
   {
     id: 'classic',
     name: 'Classic Clean',
@@ -42,16 +50,21 @@ export const BOARD_THEMES: ThemeOption[] = [
 ];
 
 export function isValidBoardTheme(value: unknown): value is BoardTheme {
-  return value === 'classic' || value === 'studio' || value === 'spatial';
+  return (
+    value === 'neon' ||
+    value === 'classic' ||
+    value === 'studio' ||
+    value === 'spatial'
+  );
 }
 
 export function readStoredTheme(): BoardTheme {
-  if (typeof window === 'undefined') return 'classic';
+  if (typeof window === 'undefined') return 'neon';
   try {
     const raw = window.localStorage.getItem(THEME_STORAGE_KEY);
-    return isValidBoardTheme(raw) ? raw : 'classic';
+    return isValidBoardTheme(raw) ? raw : 'neon';
   } catch {
-    return 'classic';
+    return 'neon';
   }
 }
 

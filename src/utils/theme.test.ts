@@ -5,15 +5,19 @@ import {
   BOARD_THEMES,
   formatTaskClipboardText,
   isValidBoardTheme,
+  readStoredTheme,
 } from './theme';
 
 test('isValidBoardTheme accepts only known theme identifiers', () => {
+  assert.equal(isValidBoardTheme('neon'), true);
   assert.equal(isValidBoardTheme('classic'), true);
   assert.equal(isValidBoardTheme('studio'), true);
   assert.equal(isValidBoardTheme('spatial'), true);
-  assert.equal(isValidBoardTheme('neon'), false);
+  assert.equal(isValidBoardTheme('cyber'), false);
   assert.equal(isValidBoardTheme(null), false);
-  assert.equal(BOARD_THEMES.length, 3);
+  assert.equal(BOARD_THEMES.length, 4);
+  assert.equal(BOARD_THEMES[0].id, 'neon');
+  assert.equal(readStoredTheme(), 'neon');
 });
 
 test('formatTaskClipboardText formats task details, blockers, and subtasks cleanly', () => {

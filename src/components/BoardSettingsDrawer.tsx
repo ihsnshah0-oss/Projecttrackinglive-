@@ -5,6 +5,7 @@ import { FIELD_LIMITS } from '../types/board';
 import type { ExportFormat } from '../utils/boardExport';
 import { validateBoardTitle } from '../utils/boardLogic';
 import { BOARD_THEMES, type BoardTheme } from '../utils/theme';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface BoardSettingsDrawerProps {
   open: boolean;
@@ -149,7 +150,7 @@ export function BoardSettingsDrawer({
               <p className="text-xs font-medium text-slate-700">Appearance theme</p>
             </div>
             <p className="mt-0.5 text-xs text-slate-500">
-              Switch immediately between minimal light, vibrant 3D studio, and dark spatial glass.
+              Switch immediately between glowing neon, minimal light, vibrant 3D studio, and dark spatial glass.
             </p>
             <div
               role="radiogroup"
@@ -158,6 +159,7 @@ export function BoardSettingsDrawer({
             >
               {BOARD_THEMES.map((option) => {
                 const selected = theme === option.id;
+                const isNeonSwatch = option.id === 'neon';
                 return (
                   <button
                     key={option.id}
@@ -174,13 +176,23 @@ export function BoardSettingsDrawer({
                     {/* Mini 3-column preview swatch */}
                     <span
                       aria-hidden="true"
-                      style={{ backgroundColor: option.swatchBg }}
-                      className="flex h-11 w-16 shrink-0 items-center justify-center gap-1 rounded-lg border border-slate-300/60 p-1.5 shadow-inner"
+                      style={{
+                        backgroundColor: option.swatchBg,
+                        boxShadow: isNeonSwatch
+                          ? '0 0 12px rgba(0, 240, 255, 0.35), inset 0 0 8px rgba(224, 64, 251, 0.18)'
+                          : undefined,
+                      }}
+                      className={`flex h-11 w-16 shrink-0 items-center justify-center gap-1 rounded-lg border p-1.5 shadow-inner ${
+                        isNeonSwatch ? 'border-cyan-400/50' : 'border-slate-300/60'
+                      }`}
                     >
                       {option.swatchAccents.map((accent, idx) => (
                         <span
                           key={idx}
-                          style={{ backgroundColor: option.swatchCard }}
+                          style={{
+                            backgroundColor: option.swatchCard,
+                            boxShadow: isNeonSwatch ? `0 0 6px ${accent}99` : undefined,
+                          }}
                           className="flex h-full flex-1 flex-col overflow-hidden rounded-[3px] shadow-xs"
                         >
                           <span
@@ -332,6 +344,17 @@ export function BoardSettingsDrawer({
                 <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
                 Export CSV
               </button>
+            </div>
+          </div>
+
+          {/* Mobile PWA install option */}
+          <div className="border-t border-slate-200 pt-5">
+            <p className="text-xs font-medium text-slate-700">Install on mobile</p>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Add SyncBoard to your Android or iPhone home screen for standalone access and offline app shell caching.
+            </p>
+            <div className="mt-3">
+              <PWAInstallButton variant="compact" />
             </div>
           </div>
 

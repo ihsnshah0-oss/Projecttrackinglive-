@@ -1,7 +1,6 @@
-[README.md](https://github.com/user-attachments/files/36590161/README.md)
-# RelayBoard
+# SyncBoard
 
-**A lightweight, real-time collaborative project board with three draggable columns, quick filters, neon glowing aesthetics, and shareable teammate links.**
+**A lightweight, real-time collaborative project board with three draggable columns, quick filters, glowing Neon Pulse aesthetics, an interactive guided tour, and shareable teammate links.**
 
 ![React](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-7-3178C6?style=flat-square&logo=typescript&logoColor=white)
@@ -14,7 +13,7 @@
 
 ## Overview
 
-RelayBoard helps small product, engineering, design, and operations teams track work together without heavyweight project-management overhead. Open it straight into a local interactive **preview board** or sign in with Google to collaborate live across devices via **Firebase Firestore**.
+SyncBoard helps small product, engineering, design, and operations teams track work together without heavyweight project-management overhead. Open it straight into a local interactive **preview board** with instant cross-tab real-time sync—or sign in with Google to collaborate live across devices via **Firebase Firestore**.
 
 ---
 
@@ -35,9 +34,12 @@ RelayBoard helps small product, engineering, design, and operations teams track 
 - **Live Activity feed** & **Members directory** tracking board updates and per-member task counts.
 
 ### Filtering, Sorting & Shareable URLs
-- Instant **search**, **quick filters** (`All`, `Assigned to me`, `High priority`, `Due soon`, `Blocked`), **area**, and **assignee** dropdowns.
+- **Symmetric aligned toolbar** with uniform search box, segmented quick filters (`All`, `Assigned to me`, `High priority`, `Due soon`, `Blocked`), area and assignee dropdowns, sort control, and right-aligned task count.
 - **Sort controls** (`Manual order`, `Priority`, `Due date`, `Recently updated`).
-- **URL-synced filter state** so sharing a board link preserves your active filters and sort mode.
+- **Unique shareable URLs** that preserve your active filters and sort mode, with **cross-tab real-time sync** (`BroadcastChannel` + `localStorage` room IDs) plus a **Simulate teammate update** action in preview mode and full **Firebase Firestore** sync when signed in.
+
+### Interactive Guided Tour
+- Automatic step-by-step spotlight walkthrough for brand-new users introducing dragging/dropping, the symmetric filter bar, progress & WIP tracking, exports/themes, real-time share links, and keyboard shortcuts—replayable anytime via the **Guide** button in the top bar.
 
 ### Four Switchable Visual Themes (Default: Neon Pulse)
 Open **Settings** (or press `,`) to switch instantly between four saved themes:
@@ -103,8 +105,8 @@ Press `?` anywhere in the app (or click the keyboard icon in the top bar) to ope
 ### Installation
 
 ```bash
-git clone https://github.com/<your-username>/relayboard.git
-cd relayboard
+git clone https://github.com/<your-username>/syncboard.git
+cd syncboard
 npm install
 ```
 
@@ -144,7 +146,7 @@ npm run preview  # Preview the production build locally
 Core board logic, exports, and theme/clipboard helpers are decoupled from the UI and covered by fast unit tests:
 
 ```bash
-npx --yes tsx --test src/utils/boardLogic.test.ts src/utils/boardExport.test.ts src/utils/theme.test.ts
+npx --yes tsx --test src/utils/boardLogic.test.ts src/utils/boardExport.test.ts src/utils/theme.test.ts src/utils/previewSync.test.ts src/utils/tour.test.ts
 ```
 
 ---

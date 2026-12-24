@@ -24,6 +24,7 @@ export function BoardProgressBar({
   return (
     <div
       aria-label="Board progress summary"
+      data-tour="progress-bar"
       className="flex w-full flex-col gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 sm:ml-auto sm:w-fit"
     >
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] leading-tight text-slate-600">

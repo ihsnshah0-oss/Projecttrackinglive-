@@ -21,12 +21,15 @@ import { BoardSettingsDrawer } from './components/BoardSettingsDrawer';
 import { BoardSwitcherModal } from './components/BoardSwitcherModal';
 import { ExportMenu } from './components/ExportMenu';
 import { FilterBar } from './components/FilterBar';
+import { GuidedTour } from './components/GuidedTour';
 import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
 import { ListView } from './components/ListView';
 import { MembersView } from './components/MembersView';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { ShareModal } from './components/ShareModal';
 import { TaskDetailDrawer } from './components/TaskDetailDrawer';
 import { TopBar, type AppView } from './components/TopBar';
+import { WidgetPreviewView } from './components/WidgetPreviewView';
 import {
   addTaskCommentInFirestore,
   commitReorderInFirestore,
@@ -75,6 +78,7 @@ import type {
 import { BOARD_COLUMNS, FIELD_LIMITS } from './types/board';
 import { triggerBoardExport, type ExportFormat } from './utils/boardExport';
 import {
+  BOARD_THEMES,
   applyThemeToDocument,
   formatTaskClipboardText,
   persistTheme,
@@ -82,6 +86,19 @@ import {
   shouldIgnoreGlobalShortcut,
   type BoardTheme,
 } from './utils/theme';
+import {
+  buildPreviewShareUrl,
+  createPreviewRoomId,
+  createSimulatedTeammateUpdate,
+  getPreviewRoomStorageKey,
+  loadPreviewRoomSnapshot,
+  PREVIEW_ROOM_PARAM,
+  readPreviewRoomFromSearch,
+  savePreviewRoomSnapshot,
+  type PreviewSyncPayload,
+} from './utils/previewSync';
+import { hasSeenTour, markTourSeen } from './utils/tour';
+import { getNextToggleStatus } from './utils/widget';
 import {
   STATUS_LABELS,
   buildShareUrl,
@@ -126,7 +143,18 @@ export default function App() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
 
-  const [activeView, setActiveView] = useState<AppView>('board');
+  const [activeView, setActiveView] = useState<AppView>(() => {
+    const viewParam = new URLSearchParams(window.location.search).get('view');
+    if (
+      viewParam === 'widget' ||
+      viewParam === 'list' ||
+      viewParam === 'activity' ||
+      viewParam === 'members'
+    ) {
+      return viewParam;
+    }
+    return 'board';
+  });
   const [requestedBoardId, setRequestedBoardId] = useState<string | null>(() =>
     readBoardIdFromSearch(window.location.search)
   );
@@ -152,16 +180,30 @@ export default function App() {
   const [firstBoardSeed, setFirstBoardSeed] = useState(true);
   const [creatingFirstBoard, setCreatingFirstBoard] = useState(false);
 
-  // Local preview state (signed out only)
-  const [previewBoard, setPreviewBoard] = useState<Board>(() => createDemoBoard());
+  // Unique preview room ID & local preview state (signed out only, synced across tabs!)
+  const [previewRoomId, setPreviewRoomId] = useState<string>(
+    () => readPreviewRoomFromSearch(window.location.search) ?? createPreviewRoomId()
+  );
+  const initialRoomSnapshot = useMemo(
+    () => loadPreviewRoomSnapshot(previewRoomId),
+    [previewRoomId]
+  );
+  const [previewBoard, setPreviewBoard] = useState<Board>(
+    () => initialRoomSnapshot?.board ?? createDemoBoard()
+  );
   const [previewMembers] = useState<BoardMember[]>(() => createDemoMembers());
-  const [previewTasks, setPreviewTasks] = useState<BoardTask[]>(() => createDemoTasks());
+  const [previewTasks, setPreviewTasks] = useState<BoardTask[]>(
+    () => initialRoomSnapshot?.tasks ?? createDemoTasks()
+  );
   const [previewComments, setPreviewComments] = useState<Record<string, TaskComment[]>>(() =>
     createDemoComments()
   );
-  const [previewActivity, setPreviewActivity] = useState<BoardActivity[]>(() =>
-    createDemoActivity()
+  const [previewActivity, setPreviewActivity] = useState<BoardActivity[]>(
+    () => initialRoomSnapshot?.activity ?? createDemoActivity()
   );
+  const tabSenderIdRef = useRef<string>(createSafeId('tab'));
+  const applyingRemoteSyncRef = useRef<boolean>(false);
+  const simTickRef = useRef<number>(0);
 
   // UI controls (initialized from URL params!)
   const [filters, setFilters] = useState<TaskFilterState>(initialViewState.filters);
@@ -171,6 +213,14 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [boardsModalOpen, setBoardsModalOpen] = useState(false);
+  const [tourOpen, setTourOpen] = useState<boolean>(() => {
+    const params = new URLSearchParams(window.location.search);
+    const viewParam = params.get('view');
+    const isDirectShortcut =
+      (viewParam && viewParam !== 'board') || params.get('action') === 'new';
+    return !hasSeenTour() && !isDirectShortcut;
+  });
+  const [tourStepIndex, setTourStepIndex] = useState(0);
   const [theme, setTheme] = useState<BoardTheme>(() => readStoredTheme());
   const [copiedTask, setCopiedTask] = useState<BoardTask | null>(null);
   const [focusedColumn, setFocusedColumn] = useState<TaskStatus | null>(null);
@@ -199,6 +249,16 @@ export default function App() {
     return () => {
       if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
     };
+  }, []);
+
+  // Honor Android PWA launcher shortcut (?action=new)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('action') === 'new') {
+      setActiveView('board');
+      setFocusedColumn('todo');
+      setComposerSignals((prev) => ({ ...prev, todo: prev.todo + 1 }));
+    }
   }, []);
 
   const isPreviewMode = !user;
@@ -255,8 +315,13 @@ export default function App() {
   const syncUrlParams = useCallback(
     (boardId: string | null, nextFilters: TaskFilterState, nextSort: SortMode) => {
       const url = new URL(window.location.href);
-      if (boardId) url.searchParams.set('board', boardId);
-      else url.searchParams.delete('board');
+      if (boardId) {
+        url.searchParams.set('board', boardId);
+        url.searchParams.delete(PREVIEW_ROOM_PARAM);
+      } else {
+        url.searchParams.delete('board');
+        url.searchParams.set(PREVIEW_ROOM_PARAM, previewRoomId);
+      }
 
       if (nextFilters.search.trim()) url.searchParams.set('q', nextFilters.search.trim().slice(0, 80));
       else url.searchParams.delete('q');
@@ -275,12 +340,78 @@ export default function App() {
 
       window.history.replaceState({}, '', url.toString());
     },
-    []
+    [previewRoomId]
   );
 
   useEffect(() => {
     syncUrlParams(isPreviewMode ? readBoardIdFromSearch(window.location.search) : requestedBoardId, filters, sortMode);
   }, [isPreviewMode, requestedBoardId, filters, sortMode, syncUrlParams]);
+
+  // Cross-tab real-time sync for preview rooms (BroadcastChannel + localStorage fallback)
+  useEffect(() => {
+    if (!isPreviewMode) return;
+    const channelName = `syncboard-room-${previewRoomId}`;
+    const storageKey = getPreviewRoomStorageKey(previewRoomId);
+
+    const applyIncoming = (payload: PreviewSyncPayload | null) => {
+      if (!payload || payload.roomId !== previewRoomId) return;
+      if (payload.senderId === tabSenderIdRef.current) return;
+      applyingRemoteSyncRef.current = true;
+      setPreviewBoard(payload.board);
+      setPreviewTasks(payload.tasks);
+      setPreviewActivity(payload.activity);
+      if (payload.lastSummary) {
+        if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+        setToastMessage(payload.lastSummary);
+        toastTimerRef.current = window.setTimeout(() => setToastMessage(null), 2600);
+      }
+      window.setTimeout(() => {
+        applyingRemoteSyncRef.current = false;
+      }, 0);
+    };
+
+    let channel: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      channel = new BroadcastChannel(channelName);
+      channel.onmessage = (event: MessageEvent<PreviewSyncPayload>) => {
+        applyIncoming(event.data);
+      };
+    }
+
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== storageKey || !event.newValue) return;
+      try {
+        applyIncoming(JSON.parse(event.newValue) as PreviewSyncPayload);
+      } catch {
+        // Ignore malformed payloads
+      }
+    };
+
+    window.addEventListener('storage', onStorage);
+    return () => {
+      channel?.close();
+      window.removeEventListener('storage', onStorage);
+    };
+  }, [isPreviewMode, previewRoomId]);
+
+  useEffect(() => {
+    if (!isPreviewMode) return;
+    if (applyingRemoteSyncRef.current) return;
+    const payload: PreviewSyncPayload = {
+      roomId: previewRoomId,
+      board: previewBoard,
+      tasks: previewTasks,
+      activity: previewActivity,
+      updatedAt: Date.now(),
+      senderId: tabSenderIdRef.current,
+    };
+    savePreviewRoomSnapshot(payload);
+    if (typeof BroadcastChannel !== 'undefined') {
+      const ch = new BroadcastChannel(`syncboard-room-${previewRoomId}`);
+      ch.postMessage(payload);
+      ch.close();
+    }
+  }, [isPreviewMode, previewRoomId, previewBoard, previewTasks, previewActivity]);
 
   // Select default board when authenticated and no explicit ?board= param is set
   useEffect(() => {
@@ -487,9 +618,18 @@ export default function App() {
     : [];
 
   const shareUrl = useMemo(() => {
+    if (isPreviewMode) {
+      return buildPreviewShareUrl(
+        window.location.origin,
+        window.location.pathname,
+        previewRoomId,
+        filters,
+        sortMode
+      );
+    }
     const boardId = activeBoard?.id ?? DEMO_BOARD_ID;
     return buildShareUrl(window.location.origin, window.location.pathname, boardId, filters, sortMode);
-  }, [activeBoard?.id, filters, sortMode]);
+  }, [isPreviewMode, previewRoomId, activeBoard?.id, filters, sortMode]);
 
   // Auth actions
   const handleSignIn = async () => {
@@ -966,6 +1106,53 @@ export default function App() {
     window.setTimeout(() => setBoardLinkCopied(false), 1800);
   };
 
+  const handleRegenerateShareLink = () => {
+    const nextRoomId = createPreviewRoomId();
+    setPreviewRoomId(nextRoomId);
+    const payload: PreviewSyncPayload = {
+      roomId: nextRoomId,
+      board: previewBoard,
+      tasks: previewTasks,
+      activity: previewActivity,
+      updatedAt: Date.now(),
+      senderId: tabSenderIdRef.current,
+    };
+    savePreviewRoomSnapshot(payload);
+    showToast(`Created new share room ${nextRoomId}`);
+  };
+
+  const handleSimulateTeammateUpdate = () => {
+    if (!isPreviewMode) return;
+    const result = createSimulatedTeammateUpdate(
+      previewRoomId,
+      previewTasks,
+      simTickRef.current,
+      Date.now()
+    );
+    simTickRef.current += 1;
+    if (!result) {
+      showToast('Add a task first to simulate teammate updates');
+      return;
+    }
+    const nextActivity = [result.activityEntry, ...previewActivity.slice(0, 39)];
+    setPreviewTasks(result.tasks);
+    setPreviewActivity(nextActivity);
+    showToast(result.summary);
+    if (typeof BroadcastChannel !== 'undefined') {
+      const ch = new BroadcastChannel(`syncboard-room-${previewRoomId}`);
+      ch.postMessage({
+        roomId: previewRoomId,
+        board: previewBoard,
+        tasks: result.tasks,
+        activity: nextActivity,
+        updatedAt: Date.now(),
+        senderId: tabSenderIdRef.current,
+        lastSummary: result.summary,
+      } satisfies PreviewSyncPayload);
+      ch.close();
+    }
+  };
+
   // Global keyboard shortcuts listener
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -973,7 +1160,7 @@ export default function App() {
       if (shouldIgnoreGlobalShortcut(e.target)) return;
 
       const hasBlockingOverlay =
-        shareOpen || settingsOpen || boardsModalOpen || Boolean(selectedTaskId);
+        shareOpen || settingsOpen || boardsModalOpen || tourOpen || Boolean(selectedTaskId);
 
       // Toggle shortcuts modal with '?'
       if (e.key === '?') {
@@ -1040,6 +1227,8 @@ export default function App() {
         setActiveView('activity');
       } else if (lower === 'm') {
         setActiveView('members');
+      } else if (lower === 'w') {
+        setActiveView('widget');
       } else if (lower === 's') {
         e.preventDefault();
         setShareOpen(true);
@@ -1060,6 +1249,7 @@ export default function App() {
     settingsOpen,
     shareOpen,
     shortcutsOpen,
+    tourOpen,
   ]);
 
   const handleToggleArchive = async (task: BoardTask, archived: boolean) => {
@@ -1238,6 +1428,11 @@ export default function App() {
         onSelectView={setActiveView}
         onOpenShare={() => setShareOpen(true)}
         onOpenShortcuts={() => setShortcutsOpen(true)}
+        onOpenTour={() => {
+          setActiveView('board');
+          setTourStepIndex(0);
+          setTourOpen(true);
+        }}
       />
 
       <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 sm:px-6 py-5">
@@ -1465,7 +1660,10 @@ export default function App() {
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <div
+                data-tour="board-actions"
+                className="flex flex-wrap items-center gap-2.5 shrink-0"
+              >
                 {/* Team avatar row */}
                 <div className="flex items-center gap-1.5 mr-1" aria-label="Board members">
                   {activeMembers.slice(0, 4).map((member) => (
@@ -1554,7 +1752,10 @@ export default function App() {
                 {activeView === 'board' ? (
                   <MotionConfig reducedMotion="user">
                     <LayoutGroup>
-                      <div className="relative grid grid-cols-1 gap-4 md:grid-cols-3 md:gap-5 items-stretch">
+                      <div
+                        data-tour="board-columns"
+                        className="relative grid grid-cols-1 gap-4 md:grid-cols-3 md:gap-5 items-stretch"
+                      >
                         {BOARD_COLUMNS.map((column, idx) => (
                           <BoardColumn
                             key={column.id}
@@ -1620,6 +1821,41 @@ export default function App() {
                 onRemoveMember={handleRemoveMember}
               />
             )}
+
+            {activeView === 'widget' && (
+              <WidgetPreviewView
+                boardTitle={activeBoard.title}
+                tasks={activeTasks}
+                boardTheme={theme}
+                onToggleComplete={async (task) => {
+                  const nextStatus = getNextToggleStatus(task.status);
+                  await handleMoveTask(task.id, nextStatus);
+                  showToast(
+                    nextStatus === 'done'
+                      ? `Marked "${task.title}" done`
+                      : `Reopened "${task.title}" to To Do`
+                  );
+                }}
+                onQuickAddTask={async (title) => {
+                  await handleCreateTask({
+                    title,
+                    status: 'todo',
+                    priority: 'medium',
+                    category: 'Product',
+                  });
+                  showToast('Added task to To Do');
+                }}
+                onJumpToBoard={(options) => {
+                  setActiveView('board');
+                  if (options?.filterBlocked) {
+                    setFilters((prev) => ({ ...prev, quickFilter: 'blocked' }));
+                  }
+                  if (options?.openTaskId) {
+                    setSelectedTaskId(options.openTaskId);
+                  }
+                }}
+              />
+            )}
           </>
         ) : null}
       </main>
@@ -1653,9 +1889,12 @@ export default function App() {
             shareUrl={shareUrl}
             isPreviewMode={isPreviewMode}
             isOwner={isOwner}
+            roomId={isPreviewMode ? previewRoomId : undefined}
             onClose={() => setShareOpen(false)}
             onUpdateLinkAccess={handleUpdateLinkAccess}
             onSignIn={handleSignIn}
+            onRegenerateLink={isPreviewMode ? handleRegenerateShareLink : undefined}
+            onSimulateTeammateUpdate={isPreviewMode ? handleSimulateTeammateUpdate : undefined}
           />
           <BoardSettingsDrawer
             open={settingsOpen}
@@ -1670,11 +1909,7 @@ export default function App() {
             onChangeTheme={(next) => {
               setTheme(next);
               const label =
-                next === 'studio'
-                  ? 'Vibrant Studio'
-                  : next === 'spatial'
-                    ? 'Midnight Spatial'
-                    : 'Classic Clean';
+                BOARD_THEMES.find((option) => option.id === next)?.name ?? next;
               showToast(`Switched theme to ${label}`);
             }}
           />
@@ -1682,7 +1917,17 @@ export default function App() {
       )}
 
       <KeyboardShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      <GuidedTour
+        open={tourOpen}
+        stepIndex={tourStepIndex}
+        onStepChange={setTourStepIndex}
+        onClose={() => {
+          setTourOpen(false);
+          markTourSeen();
+        }}
+      />
       <ActionToast message={toastMessage} />
+      <OfflineIndicator />
 
       {!isPreviewMode && (
         <BoardSwitcherModal

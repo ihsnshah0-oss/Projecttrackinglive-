@@ -76,7 +76,7 @@ test('buildExportFilename sanitizes title and appends ISO date', () => {
   );
   assert.equal(
     buildExportFilename('   ', 'csv', '2026-12-18T16:00:00.000Z'),
-    'relayboard-2026-12-18.csv'
+    'syncboard-2026-12-18.csv'
   );
 });
 

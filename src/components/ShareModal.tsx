@@ -1,4 +1,4 @@
-import { Check, Copy, Globe, Lock, X } from 'lucide-react';
+import { Check, Copy, Globe, Lock, Radio, RefreshCw, Users, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { Board, BoardMember, LinkAccess } from '../types/board';
 import { Avatar } from './Avatar';
@@ -10,9 +10,12 @@ interface ShareModalProps {
   shareUrl: string;
   isPreviewMode: boolean;
   isOwner: boolean;
+  roomId?: string;
   onClose: () => void;
   onUpdateLinkAccess: (access: LinkAccess) => Promise<void> | void;
   onSignIn: () => void;
+  onRegenerateLink?: () => void;
+  onSimulateTeammateUpdate?: () => void;
 }
 
 export function ShareModal({
@@ -22,9 +25,12 @@ export function ShareModal({
   shareUrl,
   isPreviewMode,
   isOwner,
+  roomId,
   onClose,
   onUpdateLinkAccess,
   onSignIn,
+  onRegenerateLink,
+  onSimulateTeammateUpdate,
 }: ShareModalProps) {
   const [copied, setCopied] = useState(false);
   const [updating, setUpdating] = useState(false);
@@ -100,19 +106,54 @@ export function ShareModal({
 
         <div className="px-6 py-5 space-y-5">
           {isPreviewMode && (
-            <div className="rounded-lg bg-blue-50/80 border border-blue-200/80 p-3.5 text-xs text-slate-700 leading-relaxed">
-              You are viewing a local preview board.{' '}
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onSignIn();
-                }}
-                className="font-semibold text-[#2563EB] hover:underline cursor-pointer"
-              >
-                Sign in with Google
-              </button>{' '}
-              to create a synced link teammates can open and update together.
+            <div className="rounded-xl bg-blue-50/80 border border-blue-200/80 p-3.5 text-xs text-slate-700 leading-relaxed space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-slate-900">
+                  <Radio className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                  Live tab sync active
+                </span>
+                {roomId && (
+                  <span className="font-mono text-[10px] text-slate-500">
+                    Room {roomId}
+                  </span>
+                )}
+              </div>
+              <p>
+                Open this unique link in another browser tab to update tasks together in real time, or{' '}
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onSignIn();
+                  }}
+                  className="font-semibold text-[#2563EB] hover:underline cursor-pointer"
+                >
+                  sign in with Google
+                </button>{' '}
+                for cloud sync across devices.
+              </p>
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                {onSimulateTeammateUpdate && (
+                  <button
+                    type="button"
+                    onClick={onSimulateTeammateUpdate}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-800 hover:bg-slate-50 transition-colors cursor-pointer"
+                  >
+                    <Users className="h-3.5 w-3.5 text-[#2563EB]" aria-hidden="true" />
+                    Simulate teammate update
+                  </button>
+                )}
+                {onRegenerateLink && (
+                  <button
+                    type="button"
+                    onClick={onRegenerateLink}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                    New unique link
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
