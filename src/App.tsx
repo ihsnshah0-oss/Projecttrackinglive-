@@ -98,6 +98,7 @@ import {
   type PreviewSyncPayload,
 } from './utils/previewSync';
 import { hasSeenTour, markTourSeen } from './utils/tour';
+import { getSignInErrorMessage } from './utils/authErrors';
 import { getNextToggleStatus } from './utils/widget';
 import {
   STATUS_LABELS,
@@ -638,10 +639,8 @@ export default function App() {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
       const code = (err as { code?: string })?.code ?? '';
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        return;
-      }
-      setAuthError('Google sign-in could not be completed. Please allow popups and try again.');
+      console.error('Google sign-in failed:', code, err);
+      setAuthError(getSignInErrorMessage(code));
     }
   };
 

@@ -146,7 +146,7 @@ npm run preview  # Preview the production build locally
 Core board logic, exports, and theme/clipboard helpers are decoupled from the UI and covered by fast unit tests:
 
 ```bash
-npx --yes tsx --test src/utils/boardLogic.test.ts src/utils/boardExport.test.ts src/utils/theme.test.ts src/utils/previewSync.test.ts src/utils/tour.test.ts
+npx --yes tsx --test src/utils/boardLogic.test.ts src/utils/boardExport.test.ts src/utils/theme.test.ts src/utils/previewSync.test.ts src/utils/tour.test.ts src/utils/authErrors.test.ts
 ```
 
 ---
@@ -190,6 +190,14 @@ npx --yes tsx --test src/utils/boardLogic.test.ts src/utils/boardExport.test.ts 
 │       └── theme.ts            # Theme definitions, persistence & clipboard formatting
 └── vite.config.ts              # Vite + Tailwind v4 configuration
 ```
+
+---
+
+## Windows Desktop App (`.exe`)
+
+Build and installer steps are in [`packaging/BUILD_EXE_AND_APK.md`](packaging/BUILD_EXE_AND_APK.md).
+
+**Google sign-in in the installed app:** the desktop build serves the app from `http://localhost:47291` and opens Google sign-in in its own window. Firebase must list `localhost` under **Authentication → Settings → Authorized domains**, and the Google provider must be enabled. See the troubleshooting section in the build guide if sign-in still fails.
 
 ---
 
