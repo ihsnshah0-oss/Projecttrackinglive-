@@ -14,10 +14,13 @@ jobs:
           node-version: 22
 
       - name: Install dependencies
-        run: npm ci
+        run: npm install
 
       - name: Build web app
         run: npm run build
+
+      - name: Install Electron and electron-builder
+        run: npm install --no-save electron@^45 electron-builder@^26
 
       - name: Package Windows .exe installer
         run: npx --yes electron-builder --config packaging/windows/electron-builder.json --win
@@ -43,7 +46,7 @@ jobs:
           java-version: 17
 
       - name: Install dependencies
-        run: npm ci
+        run: npm install
 
       - name: Build web app
         run: npm run build

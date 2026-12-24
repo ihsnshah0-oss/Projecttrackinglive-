@@ -54,3 +54,20 @@ cd android && ./gradlew assembleDebug
 Output: `android/app/build/outputs/apk/debug/app-debug.apk`
 
 > **Tip:** To bundle native Android home-screen widgets (`AppWidgetProvider` / Jetpack Glance) inside the APK, open the generated `android/` folder in Android Studio and add a Glance widget module reading the board summary state.
+
+---
+
+## Windows: Google sign-in fails in the installed `.exe`
+
+The desktop app is a window around the web app, so Google sign-in is handled as follows:
+
+- The app is served from `http://localhost:47291` (or another free port if that one is busy). Firebase only trusts `localhost`, not raw IP addresses.
+- Google's sign-in opens in its own small window. The user agent is stripped of the `Electron` marker, which Google otherwise rejects.
+- Keeping the same origin between launches also keeps the user signed in after restarting the app.
+
+If sign-in still fails, check:
+
+1. **Firebase Console → Authentication → Settings → Authorized domains** includes `localhost`.
+2. **Firebase Console → Authentication → Sign-in method** has **Google** enabled.
+3. Windows Firewall or antivirus is not blocking SyncBoard's local server on `127.0.0.1`.
+4. The error banner in the app shows the Firebase error code; it is included in the message for unexpected errors.
