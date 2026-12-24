@@ -1,0 +1,12 @@
+{
+  "appId": "app.syncboard.board",
+  "appName": "SyncBoard",
+  "webDir": "dist",
+  "backgroundColor": "#040712",
+  "android": {
+    "allowMixedContent": false
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}

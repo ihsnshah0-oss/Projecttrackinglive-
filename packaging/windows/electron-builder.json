@@ -1,0 +1,32 @@
+{
+  "appId": "app.syncboard.desktop",
+  "productName": "SyncBoard",
+  "directories": {
+    "output": "release/windows"
+  },
+  "files": [
+    "dist/**/*",
+    "public/pwa-512x512.png",
+    "packaging/windows/electron-main.cjs",
+    "package.json"
+  ],
+  "extraMetadata": {
+    "main": "packaging/windows/electron-main.cjs"
+  },
+  "win": {
+    "target": [
+      {
+        "target": "nsis",
+        "arch": ["x64"]
+      }
+    ],
+    "icon": "public/pwa-512x512.png",
+    "artifactName": "SyncBoard-Setup-${version}.exe"
+  },
+  "nsis": {
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true
+  }
+}
