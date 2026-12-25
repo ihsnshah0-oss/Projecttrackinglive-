@@ -35,6 +35,12 @@ interface BoardColumnProps {
   onFocusColumn?: (status: TaskStatus) => void;
   composerSignal?: number;
   columnIndex?: number;
+  selectedTaskIds?: Set<string>;
+  onToggleSelectTask?: (taskId: string) => void;
+  onInlineUpdateTask?: (
+    task: BoardTask,
+    patch: { title?: string; dueDate?: string }
+  ) => Promise<void> | void;
   onCreateTask: (input: {
     title: string;
     status: TaskStatus;
@@ -85,6 +91,9 @@ export function BoardColumn({
   onFocusColumn,
   composerSignal = 0,
   columnIndex,
+  selectedTaskIds,
+  onToggleSelectTask,
+  onInlineUpdateTask,
   onCreateTask,
 }: BoardColumnProps) {
   const [isAdding, setIsAdding] = useState(false);
@@ -259,6 +268,10 @@ export function BoardColumn({
                   task={task}
                   isDragging={draggedTaskId === task.id}
                   isDropTargetBefore={dropTargetTaskId === task.id && draggedTaskId !== task.id}
+                  isSelected={selectedTaskIds?.has(task.id) ?? false}
+                  hasAnySelection={(selectedTaskIds?.size ?? 0) > 0}
+                  onToggleSelect={onToggleSelectTask}
+                  onInlineUpdate={onInlineUpdateTask}
                   onDragStart={onCardDragStart}
                   onDragEnd={onCardDragEnd}
                   onDragOverCard={onCardDragOver}

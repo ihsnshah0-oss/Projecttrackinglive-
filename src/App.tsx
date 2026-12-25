@@ -12,19 +12,23 @@ import {
   Users,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
-import { ActionToast } from './components/ActionToast';
+import { ActionToast, type ToastAction } from './components/ActionToast';
 import { ActivityView } from './components/ActivityView';
 import { Avatar } from './components/Avatar';
 import { BoardColumn } from './components/BoardColumn';
 import { BoardProgressBar } from './components/BoardProgressBar';
 import { BoardSettingsDrawer } from './components/BoardSettingsDrawer';
 import { BoardSwitcherModal } from './components/BoardSwitcherModal';
+import { BulkActionBar } from './components/BulkActionBar';
+import { CalendarView } from './components/CalendarView';
+import { CommandPalette } from './components/CommandPalette';
 import { ExportMenu } from './components/ExportMenu';
 import { FilterBar } from './components/FilterBar';
 import { GuidedTour } from './components/GuidedTour';
 import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
 import { ListView } from './components/ListView';
 import { MembersView } from './components/MembersView';
+import { MobileBottomNav } from './components/MobileBottomNav';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { ShareModal } from './components/ShareModal';
 import { TaskDetailDrawer } from './components/TaskDetailDrawer';
@@ -81,11 +85,14 @@ import {
   BOARD_THEMES,
   applyThemeToDocument,
   formatTaskClipboardText,
+  isDarkTheme,
   persistTheme,
   readStoredTheme,
   shouldIgnoreGlobalShortcut,
+  toggleDayNightTheme,
   type BoardTheme,
 } from './utils/theme';
+import type { CommandItem } from './utils/commandPalette';
 import {
   buildPreviewShareUrl,
   createPreviewRoomId,
@@ -148,6 +155,7 @@ export default function App() {
     const viewParam = new URLSearchParams(window.location.search).get('view');
     if (
       viewParam === 'widget' ||
+      viewParam === 'calendar' ||
       viewParam === 'list' ||
       viewParam === 'activity' ||
       viewParam === 'members'
@@ -230,7 +238,10 @@ export default function App() {
     in_progress: 0,
     done: 0,
   });
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [selectedTaskIds, setSelectedTaskIds] = useState<Set<string>>(() => new Set());
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toastAction, setToastAction] = useState<ToastAction | null>(null);
   const [boardLinkCopied, setBoardLinkCopied] = useState(false);
   const toastTimerRef = useRef<number | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -791,6 +802,7 @@ export default function App() {
     status: TaskStatus;
     priority: TaskPriority;
     category: TaskCategory;
+    dueDate?: string;
   }) => {
     const position = getNextPositionForColumn(activeTasks, input.status);
     if (isPreviewMode) {
@@ -805,7 +817,7 @@ export default function App() {
         category: input.category,
         assigneeUid: currentActorUid,
         assigneeName: currentActorName,
-        dueDate: '',
+        dueDate: input.dueDate ?? '',
         position,
         blocked: false,
         blockedReason: '',
@@ -828,7 +840,7 @@ export default function App() {
         ...input,
         assigneeUid: '',
         assigneeName: '',
-        dueDate: '',
+        dueDate: input.dueDate ?? '',
         description: '',
         position,
       });
@@ -858,6 +870,8 @@ export default function App() {
     );
     if (changedTasks.length === 0) return;
 
+    const prevSnapshot = { status: moving.status, position: moving.position };
+
     if (isPreviewMode) {
       setPreviewTasks(nextTasks);
       if (moving.status !== targetStatus) {
@@ -867,6 +881,20 @@ export default function App() {
           'moved',
           `Moved from ${STATUS_LABELS[moving.status]} to ${STATUS_LABELS[targetStatus]}`
         );
+        showToast(`Moved to ${STATUS_LABELS[targetStatus]}`, {
+          label: 'Undo',
+          onClick: () => {
+            setPreviewTasks((prev) =>
+              prev.map((item) =>
+                item.id === moving.id
+                  ? { ...item, status: prevSnapshot.status, position: prevSnapshot.position }
+                  : item
+              )
+            );
+            setToastMessage(null);
+            setToastAction(null);
+          },
+        });
       }
       return;
     }
@@ -884,6 +912,16 @@ export default function App() {
         targetStatus,
         moving.id
       );
+      if (moving.status !== targetStatus) {
+        showToast(`Moved to ${STATUS_LABELS[targetStatus]}`, {
+          label: 'Undo',
+          onClick: () => {
+            void handleMoveTask(moving.id, prevSnapshot.status);
+            setToastMessage(null);
+            setToastAction(null);
+          },
+        });
+      }
     } catch (err) {
       setCloudTasks(rollback);
       setBannerError(
@@ -1005,11 +1043,357 @@ export default function App() {
     );
   };
 
-  const showToast = useCallback((message: string) => {
+  const showToast = useCallback((message: string, action?: ToastAction | null) => {
     setToastMessage(message);
+    setToastAction(action ?? null);
     if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToastMessage(null), 2400);
+    const delay = action ? 6000 : 2400;
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastMessage(null);
+      setToastAction(null);
+    }, delay);
   }, []);
+
+  const handleToggleDayNight = useCallback(() => {
+    setTheme((prev) => {
+      const next = toggleDayNightTheme(prev);
+      const label = BOARD_THEMES.find((option) => option.id === next)?.name ?? next;
+      showToast(`Switched to ${label}`);
+      return next;
+    });
+  }, [showToast]);
+
+  const handleInlineUpdateTask = async (
+    task: BoardTask,
+    patch: { title?: string; dueDate?: string }
+  ) => {
+    const prevTitle = task.title;
+    const prevDueDate = task.dueDate;
+    await handleSaveTaskDetail(task, {
+      title: patch.title ?? task.title,
+      description: task.description,
+      status: task.status,
+      priority: task.priority,
+      category: task.category,
+      assigneeUid: task.assigneeUid,
+      assigneeName: task.assigneeName,
+      dueDate: patch.dueDate !== undefined ? patch.dueDate : task.dueDate,
+      blocked: task.blocked,
+      blockedReason: task.blockedReason,
+      archived: task.archived,
+      subtasks: task.subtasks ?? [],
+    });
+    if (patch.dueDate !== undefined && patch.dueDate !== prevDueDate) {
+      showToast(
+        patch.dueDate ? `Due date set to ${patch.dueDate}` : 'Cleared due date',
+        {
+          label: 'Undo',
+          onClick: () => {
+            void handleSaveTaskDetail(task, {
+              title: prevTitle,
+              description: task.description,
+              status: task.status,
+              priority: task.priority,
+              category: task.category,
+              assigneeUid: task.assigneeUid,
+              assigneeName: task.assigneeName,
+              dueDate: prevDueDate,
+              blocked: task.blocked,
+              blockedReason: task.blockedReason,
+              archived: task.archived,
+              subtasks: task.subtasks ?? [],
+            });
+            setToastMessage(null);
+            setToastAction(null);
+          },
+        }
+      );
+    } else if (patch.title !== undefined && patch.title !== prevTitle) {
+      showToast('Updated task title');
+    }
+  };
+
+  const handleToggleSelectTask = useCallback((taskId: string) => {
+    setSelectedTaskIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(taskId)) next.delete(taskId);
+      else next.add(taskId);
+      return next;
+    });
+  }, []);
+
+  const handleToggleSelectAll = useCallback((ids: string[]) => {
+    setSelectedTaskIds((prev) => {
+      const allSelected = ids.length > 0 && ids.every((id) => prev.has(id));
+      return allSelected ? new Set() : new Set(ids);
+    });
+  }, []);
+
+  const handleBulkMove = async (targetStatus: TaskStatus) => {
+    const ids = Array.from(selectedTaskIds);
+    const snapshot = activeTasks.filter((t) => selectedTaskIds.has(t.id));
+    if (snapshot.length === 0) return;
+
+    setSelectedTaskIds(new Set());
+    if (isPreviewMode) {
+      setPreviewTasks((prev) =>
+        prev.map((t) =>
+          ids.includes(t.id)
+            ? { ...t, status: targetStatus, updatedAt: Date.now() }
+            : t
+        )
+      );
+      showToast(`Moved ${snapshot.length} tasks to ${STATUS_LABELS[targetStatus]}`, {
+        label: 'Undo',
+        onClick: () => {
+          const prevMap = new Map(snapshot.map((s) => [s.id, s]));
+          setPreviewTasks((prev) =>
+            prev.map((t) => {
+              const old = prevMap.get(t.id);
+              return old ? { ...t, status: old.status, position: old.position } : t;
+            })
+          );
+          setToastMessage(null);
+          setToastAction(null);
+        },
+      });
+      return;
+    }
+
+    if (!user || !cloudBoard) return;
+    await Promise.all(
+      snapshot.map((task) =>
+        task.status !== targetStatus
+          ? handleMoveTask(task.id, targetStatus)
+          : Promise.resolve()
+      )
+    );
+    showToast(`Moved ${snapshot.length} tasks to ${STATUS_LABELS[targetStatus]}`);
+  };
+
+  const handleBulkAssign = async (assigneeUid: string, assigneeName: string) => {
+    const snapshot = activeTasks.filter((t) => selectedTaskIds.has(t.id));
+    if (snapshot.length === 0) return;
+    setSelectedTaskIds(new Set());
+
+    await Promise.all(
+      snapshot.map((task) =>
+        handleSaveTaskDetail(task, {
+          title: task.title,
+          description: task.description,
+          status: task.status,
+          priority: task.priority,
+          category: task.category,
+          assigneeUid,
+          assigneeName,
+          dueDate: task.dueDate,
+          blocked: task.blocked,
+          blockedReason: task.blockedReason,
+          archived: task.archived,
+          subtasks: task.subtasks ?? [],
+        })
+      )
+    );
+    showToast(
+      assigneeName
+        ? `Assigned ${snapshot.length} tasks to ${assigneeName}`
+        : `Unassigned ${snapshot.length} tasks`
+    );
+  };
+
+  const handleBulkArchive = async () => {
+    const snapshot = activeTasks.filter((t) => selectedTaskIds.has(t.id));
+    if (snapshot.length === 0) return;
+    const ids = new Set(snapshot.map((s) => s.id));
+    setSelectedTaskIds(new Set());
+
+    if (isPreviewMode) {
+      setPreviewTasks((prev) =>
+        prev.map((t) =>
+          ids.has(t.id)
+            ? { ...t, archived: true, status: 'done', updatedAt: Date.now() }
+            : t
+        )
+      );
+      showToast(`Archived ${snapshot.length} tasks`, {
+        label: 'Undo',
+        onClick: () => {
+          const prevMap = new Map(snapshot.map((s) => [s.id, s]));
+          setPreviewTasks((prev) =>
+            prev.map((t) => {
+              const old = prevMap.get(t.id);
+              return old ? { ...t, archived: old.archived, status: old.status } : t;
+            })
+          );
+          setToastMessage(null);
+          setToastAction(null);
+        },
+      });
+      return;
+    }
+
+    await Promise.all(snapshot.map((task) => handleToggleArchive(task, true)));
+    showToast(`Archived ${snapshot.length} tasks`);
+  };
+
+  const commandPaletteItems = useMemo<CommandItem[]>(() => {
+    const items: CommandItem[] = [
+      {
+        id: 'act-new-task',
+        group: 'Actions',
+        label: 'New task in To Do',
+        shortcut: 'N',
+        keywords: ['create', 'add', 'todo'],
+        onSelect: () => {
+          setActiveView('board');
+          setFocusedColumn('todo');
+          setComposerSignals((prev) => ({ ...prev, todo: prev.todo + 1 }));
+        },
+      },
+      {
+        id: 'act-day-night',
+        group: 'Actions',
+        label: isDarkTheme(theme) ? 'Switch to Neon Daylight mode' : 'Switch to Neon Pulse night mode',
+        shortcut: 'D',
+        keywords: ['light', 'dark', 'theme', 'day', 'night', 'neon'],
+        onSelect: handleToggleDayNight,
+      },
+      {
+        id: 'act-share',
+        group: 'Actions',
+        label: 'Share board link',
+        shortcut: 'S',
+        keywords: ['invite', 'url', 'link', 'team'],
+        onSelect: () => setShareOpen(true),
+      },
+      {
+        id: 'act-settings',
+        group: 'Actions',
+        label: 'Board settings & themes',
+        shortcut: ',',
+        keywords: ['preferences', 'export', 'theme'],
+        onSelect: () => setSettingsOpen(true),
+      },
+      {
+        id: 'act-export-json',
+        group: 'Actions',
+        label: 'Export board backup (JSON)',
+        keywords: ['download', 'save', 'backup'],
+        onSelect: () => handleExportBoard('json'),
+      },
+      {
+        id: 'act-export-csv',
+        group: 'Actions',
+        label: 'Export tasks spreadsheet (CSV)',
+        keywords: ['excel', 'sheets', 'download'],
+        onSelect: () => handleExportBoard('csv'),
+      },
+      {
+        id: 'act-tour',
+        group: 'Actions',
+        label: 'Start guided tour',
+        keywords: ['help', 'guide', 'walkthrough', 'onboarding'],
+        onSelect: () => {
+          setActiveView('board');
+          setTourStepIndex(0);
+          setTourOpen(true);
+        },
+      },
+      {
+        id: 'act-shortcuts',
+        group: 'Actions',
+        label: 'Keyboard shortcuts',
+        shortcut: '?',
+        keywords: ['keys', 'hotkeys'],
+        onSelect: () => setShortcutsOpen(true),
+      },
+      {
+        id: 'view-board',
+        group: 'Views',
+        label: 'Board view',
+        description: 'Three draggable columns',
+        shortcut: 'B',
+        onSelect: () => setActiveView('board'),
+      },
+      {
+        id: 'view-list',
+        group: 'Views',
+        label: 'List view',
+        description: 'Compact table with bulk select',
+        shortcut: 'L',
+        onSelect: () => setActiveView('list'),
+      },
+      {
+        id: 'view-calendar',
+        group: 'Views',
+        label: 'Calendar view',
+        description: 'Monthly schedule & due dates',
+        shortcut: 'C',
+        keywords: ['schedule', 'dates', 'month'],
+        onSelect: () => setActiveView('calendar'),
+      },
+      {
+        id: 'view-activity',
+        group: 'Views',
+        label: 'Activity view',
+        description: 'Recent updates and changes',
+        shortcut: 'A',
+        onSelect: () => setActiveView('activity'),
+      },
+      {
+        id: 'view-members',
+        group: 'Views',
+        label: 'Members view',
+        description: 'Teammates and workload',
+        shortcut: 'M',
+        onSelect: () => setActiveView('members'),
+      },
+      {
+        id: 'view-widget',
+        group: 'Views',
+        label: 'Widget preview & Android PWA',
+        description: 'Interactive home-screen widget studio',
+        shortcut: 'W',
+        keywords: ['android', 'mobile', 'pwa'],
+        onSelect: () => setActiveView('widget'),
+      },
+    ];
+
+    for (const task of nonArchivedTasks) {
+      items.push({
+        id: `task-${task.id}`,
+        group: 'Tasks',
+        label: task.title,
+        description: `${STATUS_LABELS[task.status]} · ${task.category}${task.dueDate ? ` · Due ${task.dueDate}` : ''}`,
+        keywords: [task.assigneeName, task.priority, task.blocked ? 'blocked' : ''],
+        onSelect: () => setSelectedTaskId(task.id),
+      });
+    }
+
+    if (!isPreviewMode) {
+      for (const ref of boardRefs) {
+        items.push({
+          id: `board-${ref.boardId}`,
+          group: 'Boards',
+          label: ref.title,
+          description: ref.boardId === requestedBoardId ? 'Active board' : 'Switch board',
+          onSelect: () => {
+            setRequestedBoardId(ref.boardId);
+            setActiveView('board');
+          },
+        });
+      }
+    }
+
+    return items;
+  }, [
+    boardRefs,
+    handleToggleDayNight,
+    isPreviewMode,
+    nonArchivedTasks,
+    requestedBoardId,
+    theme,
+  ]);
 
   const handleCopyTask = useCallback(
     (task: BoardTask) => {
@@ -1155,11 +1539,23 @@ export default function App() {
   // Global keyboard shortcuts listener
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      // Open/close command palette with Ctrl/Cmd + K (even while focused in inputs)
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandPaletteOpen((prev) => !prev);
+        return;
+      }
+
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (shouldIgnoreGlobalShortcut(e.target)) return;
 
       const hasBlockingOverlay =
-        shareOpen || settingsOpen || boardsModalOpen || tourOpen || Boolean(selectedTaskId);
+        shareOpen ||
+        settingsOpen ||
+        boardsModalOpen ||
+        tourOpen ||
+        commandPaletteOpen ||
+        Boolean(selectedTaskId);
 
       // Toggle shortcuts modal with '?'
       if (e.key === '?') {
@@ -1201,6 +1597,12 @@ export default function App() {
         return;
       }
 
+      if (lower === 'd') {
+        e.preventDefault();
+        handleToggleDayNight();
+        return;
+      }
+
       if (e.key === '1' || e.key === '2' || e.key === '3') {
         e.preventDefault();
         const colMap: Record<string, TaskStatus> = {
@@ -1222,6 +1624,8 @@ export default function App() {
         setActiveView('board');
       } else if (lower === 'l') {
         setActiveView('list');
+      } else if (lower === 'c') {
+        setActiveView('calendar');
       } else if (lower === 'a') {
         setActiveView('activity');
       } else if (lower === 'm') {
@@ -1242,8 +1646,10 @@ export default function App() {
   }, [
     activeView,
     boardsModalOpen,
+    commandPaletteOpen,
     focusedColumn,
     handlePasteTask,
+    handleToggleDayNight,
     selectedTaskId,
     settingsOpen,
     shareOpen,
@@ -1252,6 +1658,8 @@ export default function App() {
   ]);
 
   const handleToggleArchive = async (task: BoardTask, archived: boolean) => {
+    const prevArchived = task.archived;
+    const prevStatus = task.status;
     if (isPreviewMode) {
       setPreviewTasks((prev) =>
         prev.map((item) =>
@@ -1273,18 +1681,46 @@ export default function App() {
         archived ? 'archived' : 'moved',
         archived ? `Archived from ${STATUS_LABELS[task.status]}` : `Restored to ${STATUS_LABELS[task.status]}`
       );
+      showToast(archived ? 'Task archived' : 'Task restored', {
+        label: 'Undo',
+        onClick: () => {
+          setPreviewTasks((prev) =>
+            prev.map((item) =>
+              item.id === task.id
+                ? { ...item, archived: prevArchived, status: prevStatus }
+                : item
+            )
+          );
+          setToastMessage(null);
+          setToastAction(null);
+        },
+      });
       return;
     }
 
     if (!user || !cloudBoard) return;
     try {
       await setTaskArchivedInFirestore(cloudBoard.id, user, task, archived);
+      showToast(archived ? 'Task archived' : 'Task restored', {
+        label: 'Undo',
+        onClick: () => {
+          void setTaskArchivedInFirestore(
+            cloudBoard.id,
+            user,
+            { ...task, archived, status: archived ? 'done' : task.status },
+            prevArchived
+          );
+          setToastMessage(null);
+          setToastAction(null);
+        },
+      });
     } catch {
       setBannerError('Could not update archive status. Please try again.');
     }
   };
 
   const handleDeleteTask = async (task: BoardTask) => {
+    const snapshot = { ...task };
     if (isPreviewMode) {
       setPreviewTasks((prev) => prev.filter((item) => item.id !== task.id));
       pushPreviewActivity(
@@ -1293,12 +1729,49 @@ export default function App() {
         'deleted',
         `Removed from ${STATUS_LABELS[task.status]}`
       );
+      showToast(`Deleted "${task.title.slice(0, 28)}"`, {
+        label: 'Undo',
+        onClick: () => {
+          setPreviewTasks((prev) =>
+            prev.some((i) => i.id === snapshot.id) ? prev : [...prev, snapshot]
+          );
+          setToastMessage(null);
+          setToastAction(null);
+        },
+      });
       return;
     }
 
     if (!user || !cloudBoard) return;
     try {
       await deleteTaskInFirestore(cloudBoard.id, user, task);
+      showToast(`Deleted "${task.title.slice(0, 28)}"`, {
+        label: 'Undo',
+        onClick: () => {
+          void createTaskInFirestore(
+            cloudBoard.id,
+            user,
+            {
+              title: snapshot.title,
+              description: snapshot.description,
+              status: snapshot.status,
+              priority: snapshot.priority,
+              category: snapshot.category,
+              assigneeUid: snapshot.assigneeUid,
+              assigneeName: snapshot.assigneeName,
+              dueDate: snapshot.dueDate,
+              blocked: snapshot.blocked,
+              blockedReason: snapshot.blockedReason,
+              subtasks: snapshot.subtasks ?? [],
+              position: snapshot.position,
+            },
+            'created',
+            'Restored deleted task'
+          );
+          setToastMessage(null);
+          setToastAction(null);
+        },
+      });
     } catch (err) {
       setBannerError('Could not delete task. Only the owner or task creator can delete it.');
       throw err;
@@ -1424,7 +1897,10 @@ export default function App() {
     <div className="rb-app-shell min-h-screen text-slate-900 flex flex-col">
       <TopBar
         activeView={activeView}
+        isDarkMode={isDarkTheme(theme)}
         onSelectView={setActiveView}
+        onToggleDayNight={handleToggleDayNight}
+        onOpenCommandPalette={() => setCommandPaletteOpen(true)}
         onOpenShare={() => setShareOpen(true)}
         onOpenShortcuts={() => setShortcutsOpen(true)}
         onOpenTour={() => {
@@ -1434,7 +1910,7 @@ export default function App() {
         }}
       />
 
-      <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 sm:px-6 py-5">
+      <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 sm:px-6 pt-5 pb-24 md:pb-8">
         {/* Global error / auth feedback */}
         {(authError || bannerError) && (
           <div
@@ -1718,7 +2194,7 @@ export default function App() {
               </div>
             </div>
 
-            {(activeView === 'board' || activeView === 'list') && (
+            {(activeView === 'board' || activeView === 'list' || activeView === 'calendar') && (
               <div className="space-y-4">
                 <BoardProgressBar
                   total={progress.total}
@@ -1769,6 +2245,9 @@ export default function App() {
                             isColumnDragOver={dragOverColumn === column.id}
                             dropTargetTaskId={dropTargetTaskId}
                             isFocused={focusedColumn === column.id}
+                            selectedTaskIds={selectedTaskIds}
+                            onToggleSelectTask={handleToggleSelectTask}
+                            onInlineUpdateTask={handleInlineUpdateTask}
                             onFocusColumn={setFocusedColumn}
                             composerSignal={composerSignals[column.id]}
                             canPaste={Boolean(copiedTask)}
@@ -1792,14 +2271,37 @@ export default function App() {
                       </div>
                     </LayoutGroup>
                   </MotionConfig>
-                ) : (
+                ) : activeView === 'list' ? (
                   <ListView
                     tasks={sortedListTasks}
                     archivedTasks={archivedTasks}
                     isFilteredEmpty={isFilteredEmpty}
+                    selectedTaskIds={selectedTaskIds}
+                    onToggleSelectTask={handleToggleSelectTask}
+                    onToggleSelectAll={handleToggleSelectAll}
                     onOpenDetail={(task) => setSelectedTaskId(task.id)}
                     onChangeStatus={(id, status) => void handleMoveTask(id, status)}
                     onToggleArchive={(task, archived) => void handleToggleArchive(task, archived)}
+                  />
+                ) : (
+                  <CalendarView
+                    tasks={filteredActiveTasks}
+                    onOpenDetail={(task) => setSelectedTaskId(task.id)}
+                    onRescheduleTask={async (taskId, nextDueDate) => {
+                      const task = activeTasks.find((t) => t.id === taskId);
+                      if (!task) return;
+                      await handleInlineUpdateTask(task, { dueDate: nextDueDate });
+                    }}
+                    onCreateTaskForDate={async (title, dueDate) => {
+                      await handleCreateTask({
+                        title,
+                        status: 'todo',
+                        priority: 'medium',
+                        category: 'Product',
+                        dueDate,
+                      });
+                      showToast(`Scheduled task for ${dueDate}`);
+                    }}
                   />
                 )}
               </div>
@@ -1925,7 +2427,29 @@ export default function App() {
           markTourSeen();
         }}
       />
-      <ActionToast message={toastMessage} />
+      <CommandPalette
+        open={commandPaletteOpen}
+        items={commandPaletteItems}
+        onClose={() => setCommandPaletteOpen(false)}
+      />
+      <BulkActionBar
+        selectedCount={selectedTaskIds.size}
+        members={activeMembers}
+        onBulkMove={(status) => void handleBulkMove(status)}
+        onBulkAssign={(uid, name) => void handleBulkAssign(uid, name)}
+        onBulkArchive={() => void handleBulkArchive()}
+        onClear={() => setSelectedTaskIds(new Set())}
+      />
+      <MobileBottomNav
+        activeView={activeView}
+        onSelectView={setActiveView}
+        onQuickAdd={() => {
+          setActiveView('board');
+          setFocusedColumn('todo');
+          setComposerSignals((prev) => ({ ...prev, todo: prev.todo + 1 }));
+        }}
+      />
+      <ActionToast message={toastMessage} action={toastAction} />
       <OfflineIndicator />
 
       {!isPreviewMode && (
