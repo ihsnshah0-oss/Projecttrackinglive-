@@ -1,4 +1,3 @@
-import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
   Archive,
@@ -11,7 +10,7 @@ import {
   ListChecks,
   Pencil,
 } from 'lucide-react';
-import { useEffect, useRef, useState, type DragEvent } from 'react';
+import { memo, useEffect, useRef, useState, type DragEvent } from 'react';
 import type { BoardTask, TaskPriority, TaskStatus } from '../types/board';
 import { FIELD_LIMITS } from '../types/board';
 import {
@@ -51,7 +50,7 @@ const PRIORITY_TEXT_CLASS: Record<TaskPriority, string> = {
   low: 'text-slate-500',
 };
 
-export function TaskCard({
+export const TaskCard = memo(function TaskCard({
   task,
   isDragging,
   isDropTargetBefore,
@@ -117,19 +116,12 @@ export function TaskCard({
 
   return (
     <div className="relative">
-      <AnimatePresence initial={false}>
-        {isDropTargetBefore && (
-          <motion.div
-            key="drop-indicator"
-            aria-hidden="true"
-            initial={{ opacity: 0, scaleX: 0.4 }}
-            animate={{ opacity: 1, scaleX: 1 }}
-            exit={{ opacity: 0, scaleX: 0.4 }}
-            transition={{ duration: 0.14, ease: 'easeOut' }}
-            className="absolute -top-1.5 inset-x-1 h-0.5 origin-center rounded-full bg-[#2563EB]"
-          />
-        )}
-      </AnimatePresence>
+      {isDropTargetBefore && (
+        <div
+          aria-hidden="true"
+          className="absolute -top-1.5 inset-x-1 h-0.5 rounded-full bg-[#2563EB]"
+        />
+      )}
       <article
         draggable={!editingTitle && !editingDate}
         data-testid={`task-card-${task.id}`}
@@ -139,7 +131,7 @@ export function TaskCard({
         onDrop={(e) => onDropOnCard(task.id, e)}
         className={`group rb-card rb-card-${task.status} relative rounded-xl border bg-white p-3.5 cursor-grab active:cursor-grabbing ${
           isDragging
-            ? 'border-[#2563EB] opacity-55 scale-[0.98] rotate-[0.6deg]'
+            ? 'border-[#2563EB] opacity-50 scale-[0.98] will-change-transform'
             : isSelected
               ? 'border-[#2563EB] ring-2 ring-[#2563EB]/30'
               : task.blocked && task.status !== 'done'
@@ -149,7 +141,7 @@ export function TaskCard({
       >
         {/* Auto-revealing micro-toolbar (Quick Edit / Copy / Duplicate) */}
         {(onInlineUpdate || onCopyTask || onDuplicateTask) && !editingTitle && (
-          <div className="absolute right-2 top-2 z-10 flex items-center gap-0.5 rounded-lg border border-slate-200 bg-white/95 p-0.5 shadow-sm backdrop-blur-sm opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100">
+          <div className="absolute right-2 top-2 z-10 flex items-center gap-0.5 rounded-lg border border-slate-200 bg-white p-0.5 shadow-sm opacity-0 transition-opacity duration-100 group-hover:opacity-100 focus-within:opacity-100">
             {onInlineUpdate && (
               <button
                 type="button"
@@ -198,7 +190,7 @@ export function TaskCard({
         )}
 
         {/* Metadata line + multi-select checkbox */}
-        <div className="flex items-center justify-between gap-2 text-xs text-slate-500 pr-0 group-hover:pr-20 transition-[padding] duration-150">
+        <div className="flex items-center justify-between gap-2 text-xs text-slate-500 pr-0 group-hover:pr-20">
           <div className="flex items-center gap-1.5 min-w-0 truncate">
             {onToggleSelect && (
               <button
@@ -400,4 +392,4 @@ export function TaskCard({
       </article>
     </div>
   );
-}
+});

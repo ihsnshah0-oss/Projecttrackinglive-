@@ -1,5 +1,5 @@
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
-import { LayoutGroup, MotionConfig } from 'framer-motion';
+import { MotionConfig } from 'framer-motion';
 import {
   AlertCircle,
   ArrowRight,
@@ -149,6 +149,7 @@ export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [signingIn, setSigningIn] = useState(false);
   const [bannerError, setBannerError] = useState<string | null>(null);
 
   const [activeView, setActiveView] = useState<AppView>(() => {
@@ -251,6 +252,8 @@ export default function App() {
   const [dragOverColumn, setDragOverColumn] = useState<TaskStatus | null>(null);
   const [dropTargetTaskId, setDropTargetTaskId] = useState<string | null>(null);
   const draggedTaskRef = useRef<string | null>(null);
+  const previewChannelRef = useRef<BroadcastChannel | null>(null);
+  const previewSaveTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     applyThemeToDocument(theme);
@@ -283,6 +286,7 @@ export default function App() {
       setAuthReady(true);
       setBannerError(null);
       if (nextUser) {
+        setAuthError(null);
         setDismissSharedSignInGate(false);
         void syncPrivateUserInfo(nextUser).catch((err) => {
           console.error('Could not sync private user info:', err);
@@ -385,6 +389,7 @@ export default function App() {
     let channel: BroadcastChannel | null = null;
     if (typeof BroadcastChannel !== 'undefined') {
       channel = new BroadcastChannel(channelName);
+      previewChannelRef.current = channel;
       channel.onmessage = (event: MessageEvent<PreviewSyncPayload>) => {
         applyIncoming(event.data);
       };
@@ -401,7 +406,14 @@ export default function App() {
 
     window.addEventListener('storage', onStorage);
     return () => {
+      if (previewSaveTimerRef.current !== null) {
+        window.clearTimeout(previewSaveTimerRef.current);
+        previewSaveTimerRef.current = null;
+      }
       channel?.close();
+      if (previewChannelRef.current === channel) {
+        previewChannelRef.current = null;
+      }
       window.removeEventListener('storage', onStorage);
     };
   }, [isPreviewMode, previewRoomId]);
@@ -417,12 +429,14 @@ export default function App() {
       updatedAt: Date.now(),
       senderId: tabSenderIdRef.current,
     };
-    savePreviewRoomSnapshot(payload);
-    if (typeof BroadcastChannel !== 'undefined') {
-      const ch = new BroadcastChannel(`syncboard-room-${previewRoomId}`);
-      ch.postMessage(payload);
-      ch.close();
+    previewChannelRef.current?.postMessage(payload);
+    if (previewSaveTimerRef.current !== null) {
+      window.clearTimeout(previewSaveTimerRef.current);
     }
+    previewSaveTimerRef.current = window.setTimeout(() => {
+      previewSaveTimerRef.current = null;
+      savePreviewRoomSnapshot(payload);
+    }, 250);
   }, [isPreviewMode, previewRoomId, previewBoard, previewTasks, previewActivity]);
 
   // Select default board when authenticated and no explicit ?board= param is set
@@ -645,13 +659,19 @@ export default function App() {
 
   // Auth actions
   const handleSignIn = async () => {
+    if (signingIn) return;
+    setSigningIn(true);
     setAuthError(null);
     try {
       await signInWithPopup(auth, googleProvider);
+      setShareOpen(false);
     } catch (err) {
       const code = (err as { code?: string })?.code ?? '';
       console.error('Google sign-in failed:', code, err);
-      setAuthError(getSignInErrorMessage(code));
+      const hostname = typeof window !== 'undefined' ? window.location.hostname : undefined;
+      setAuthError(getSignInErrorMessage(code, hostname));
+    } finally {
+      setSigningIn(false);
     }
   };
 
@@ -902,6 +922,16 @@ export default function App() {
     if (!user || !cloudBoard) return;
     const rollback = cloudTasks;
     setCloudTasks(nextTasks);
+    if (moving.status !== targetStatus) {
+      showToast(`Moved to ${STATUS_LABELS[targetStatus]}`, {
+        label: 'Undo',
+        onClick: () => {
+          void handleMoveTask(moving.id, prevSnapshot.status);
+          setToastMessage(null);
+          setToastAction(null);
+        },
+      });
+    }
     try {
       await commitReorderInFirestore(
         cloudBoard.id,
@@ -912,18 +942,10 @@ export default function App() {
         targetStatus,
         moving.id
       );
-      if (moving.status !== targetStatus) {
-        showToast(`Moved to ${STATUS_LABELS[targetStatus]}`, {
-          label: 'Undo',
-          onClick: () => {
-            void handleMoveTask(moving.id, prevSnapshot.status);
-            setToastMessage(null);
-            setToastAction(null);
-          },
-        });
-      }
     } catch (err) {
       setCloudTasks(rollback);
+      setToastMessage(null);
+      setToastAction(null);
       setBannerError(
         isQuotaExceededError(err)
           ? 'Daily Firestore quota reached. Usage resets at midnight Pacific.'
@@ -1521,19 +1543,15 @@ export default function App() {
     setPreviewTasks(result.tasks);
     setPreviewActivity(nextActivity);
     showToast(result.summary);
-    if (typeof BroadcastChannel !== 'undefined') {
-      const ch = new BroadcastChannel(`syncboard-room-${previewRoomId}`);
-      ch.postMessage({
-        roomId: previewRoomId,
-        board: previewBoard,
-        tasks: result.tasks,
-        activity: nextActivity,
-        updatedAt: Date.now(),
-        senderId: tabSenderIdRef.current,
-        lastSummary: result.summary,
-      } satisfies PreviewSyncPayload);
-      ch.close();
-    }
+    previewChannelRef.current?.postMessage({
+      roomId: previewRoomId,
+      board: previewBoard,
+      tasks: result.tasks,
+      activity: nextActivity,
+      updatedAt: Date.now(),
+      senderId: tabSenderIdRef.current,
+      lastSummary: result.summary,
+    } satisfies PreviewSyncPayload);
   };
 
   // Global keyboard shortcuts listener
@@ -1837,6 +1855,7 @@ export default function App() {
     e.preventDefault();
     e.stopPropagation();
     e.dataTransfer.dropEffect = 'move';
+    if (draggedTaskRef.current === targetTaskId) return;
     if (dropTargetTaskId !== targetTaskId) {
       setDropTargetTaskId(targetTaskId);
     }
@@ -1946,10 +1965,11 @@ export default function App() {
             </div>
             <button
               type="button"
+              disabled={signingIn}
               onClick={handleSignIn}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
             >
-              Sign in with Google
+              {signingIn ? 'Signing in...' : 'Sign in with Google'}
             </button>
           </div>
         )}
@@ -1969,11 +1989,12 @@ export default function App() {
             <div className="mt-6 flex flex-col gap-2.5">
               <button
                 type="button"
+                disabled={signingIn}
                 onClick={handleSignIn}
-                className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-[#2563EB] px-4 text-sm font-medium text-white hover:bg-[#1D4ED8] transition-colors cursor-pointer"
+                className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-[#2563EB] px-4 text-sm font-medium text-white hover:bg-[#1D4ED8] disabled:opacity-60 transition-colors cursor-pointer"
               >
-                Sign in with Google
-                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                {signingIn ? 'Signing in...' : 'Sign in with Google'}
+                {!signingIn && <ArrowRight className="h-4 w-4" aria-hidden="true" />}
               </button>
               <button
                 type="button"
@@ -2226,11 +2247,10 @@ export default function App() {
 
                 {activeView === 'board' ? (
                   <MotionConfig reducedMotion="user">
-                    <LayoutGroup>
-                      <div
-                        data-tour="board-columns"
-                        className="relative grid grid-cols-1 gap-4 md:grid-cols-3 md:gap-5 items-stretch"
-                      >
+                    <div
+                      data-tour="board-columns"
+                      className="relative grid grid-cols-1 gap-4 md:grid-cols-3 md:gap-5 items-stretch"
+                    >
                         {BOARD_COLUMNS.map((column, idx) => (
                           <BoardColumn
                             key={column.id}
@@ -2268,8 +2288,7 @@ export default function App() {
                             onCreateTask={handleCreateTask}
                           />
                         ))}
-                      </div>
-                    </LayoutGroup>
+                    </div>
                   </MotionConfig>
                 ) : activeView === 'list' ? (
                   <ListView
@@ -2394,6 +2413,8 @@ export default function App() {
             onClose={() => setShareOpen(false)}
             onUpdateLinkAccess={handleUpdateLinkAccess}
             onSignIn={handleSignIn}
+            signingIn={signingIn}
+            authError={authError}
             onRegenerateLink={isPreviewMode ? handleRegenerateShareLink : undefined}
             onSimulateTeammateUpdate={isPreviewMode ? handleSimulateTeammateUpdate : undefined}
           />
