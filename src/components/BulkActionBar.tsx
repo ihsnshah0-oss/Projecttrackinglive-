@@ -1,12 +1,13 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import { Archive, ArrowRightLeft, Trash2, UserCheck, X } from 'lucide-react';
 import { useState } from 'react';
-import type { BoardMember, TaskStatus } from '../types/board';
+import type { BoardMember, ColumnDef, TaskStatus } from '../types/board';
 import { BOARD_COLUMNS } from '../types/board';
 
 interface BulkActionBarProps {
   selectedCount: number;
   members: BoardMember[];
+  columns?: ColumnDef[];
   onBulkMove: (status: TaskStatus) => void;
   onBulkAssign: (assigneeUid: string, assigneeName: string) => void;
   onBulkArchive: () => void;
@@ -17,6 +18,7 @@ interface BulkActionBarProps {
 export function BulkActionBar({
   selectedCount,
   members,
+  columns = BOARD_COLUMNS,
   onBulkMove,
   onBulkAssign,
   onBulkArchive,
@@ -51,7 +53,7 @@ export function BulkActionBar({
             {/* Move group */}
             <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50/70 p-0.5">
               <ArrowRightLeft className="ml-1.5 h-3 w-3 text-slate-400" aria-hidden="true" />
-              {BOARD_COLUMNS.map((col) => (
+              {columns.map((col) => (
                 <button
                   key={col.id}
                   type="button"

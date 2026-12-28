@@ -101,7 +101,7 @@ export function getInitials(name: string): string {
 }
 
 export function isValidFilterCategory(val: string): val is TaskCategory | 'all' {
-  return ['all', 'Product', 'Design', 'Engineering', 'QA', 'Ops'].includes(val);
+  return val === 'all' || (val.trim().length > 0 && val.trim().length <= FIELD_LIMITS.categoryMaxLen);
 }
 
 export function isValidQuickFilter(val: string): val is QuickFilterMode {
@@ -206,20 +206,25 @@ export function sortTasks(tasks: BoardTask[], sortMode: SortMode): BoardTask[] {
  */
 export function groupTasksByStatus(
   tasks: BoardTask[],
-  sortMode: SortMode = 'manual'
+  sortMode: SortMode = 'manual',
+  columnIds?: string[]
 ): Record<TaskStatus, BoardTask[]> {
-  const grouped: Record<TaskStatus, BoardTask[]> = {
-    todo: [],
-    in_progress: [],
-    done: [],
-  };
+  const activeCols = columnIds && columnIds.length > 0 ? columnIds : STATUS_ORDER;
+  const grouped: Record<TaskStatus, BoardTask[]> = {};
+  for (const colId of activeCols) {
+    grouped[colId] = [];
+  }
+  const fallbackCol = activeCols[0] ?? 'todo';
 
   for (const task of tasks) {
     if (task.archived) continue;
-    grouped[task.status].push(task);
+    const key = Object.prototype.hasOwnProperty.call(grouped, task.status)
+      ? task.status
+      : fallbackCol;
+    grouped[key].push(task);
   }
 
-  for (const status of STATUS_ORDER) {
+  for (const status of activeCols) {
     grouped[status] = sortTasks(grouped[status], sortMode);
   }
 
@@ -232,7 +237,11 @@ export function getArchivedTasks(tasks: BoardTask[]): BoardTask[] {
     .sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
-export function getBoardProgress(tasks: BoardTask[]): {
+export function getBoardProgress(
+  tasks: BoardTask[],
+  doneColumnId: string = 'done',
+  inProgressColumnId: string = 'in_progress'
+): {
   total: number;
   todo: number;
   inProgress: number;
@@ -252,10 +261,10 @@ export function getBoardProgress(tasks: BoardTask[]): {
       archived += 1;
       continue;
     }
-    if (task.status === 'todo') todo += 1;
-    else if (task.status === 'in_progress') inProgress += 1;
-    else if (task.status === 'done') done += 1;
-    if (task.blocked && task.status !== 'done') blocked += 1;
+    if (task.status === doneColumnId) done += 1;
+    else if (task.status === inProgressColumnId) inProgress += 1;
+    else todo += 1;
+    if (task.blocked && task.status !== doneColumnId) blocked += 1;
   }
 
   const total = todo + inProgress + done;
@@ -283,7 +292,8 @@ export function computeReorder(
   tasks: BoardTask[],
   taskId: string,
   targetStatus: TaskStatus,
-  targetIndex?: number
+  targetIndex?: number,
+  columnIds?: string[]
 ): {
   nextTasks: BoardTask[];
   changedTasks: { id: string; status: TaskStatus; position: number }[];
@@ -294,10 +304,17 @@ export function computeReorder(
     return { nextTasks: tasks, changedTasks: [], movedTask: null };
   }
 
+  const effectiveCols =
+    columnIds && columnIds.length > 0
+      ? Array.from(new Set([...columnIds, moving.status, targetStatus]))
+      : Array.from(new Set([...STATUS_ORDER, moving.status, targetStatus]));
+
   const grouped = groupTasksByStatus(
     tasks.filter((t) => t.id !== taskId),
-    'manual'
+    'manual',
+    effectiveCols
   );
+  if (!grouped[targetStatus]) grouped[targetStatus] = [];
   const destList = grouped[targetStatus];
   const clampedIndex =
     targetIndex === undefined
@@ -319,7 +336,7 @@ export function computeReorder(
     moving.status === targetStatus ? [targetStatus] : [moving.status, targetStatus];
 
   for (const col of columnsToNormalize) {
-    grouped[col].forEach((task, idx) => {
+    (grouped[col] ?? []).forEach((task, idx) => {
       const pos = (idx + 1) * 1000;
       const orig = originalById.get(task.id);
       if (!orig || orig.status !== col || orig.position !== pos) {
@@ -506,12 +523,13 @@ export function readViewStateFromSearch(search: string): {
 
 export function getAdjacentStatus(
   status: TaskStatus,
-  direction: 'prev' | 'next'
+  direction: 'prev' | 'next',
+  columnIds: string[] = STATUS_ORDER
 ): TaskStatus | null {
-  const idx = STATUS_ORDER.indexOf(status);
+  const idx = columnIds.indexOf(status);
   if (idx === -1) return null;
   const nextIdx = direction === 'prev' ? idx - 1 : idx + 1;
-  return STATUS_ORDER[nextIdx] ?? null;
+  return columnIds[nextIdx] ?? null;
 }
 
 export function getUniqueAssignees(tasks: BoardTask[]): string[] {

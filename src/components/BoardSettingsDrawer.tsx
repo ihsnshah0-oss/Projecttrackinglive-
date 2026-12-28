@@ -1,9 +1,32 @@
-import { Check, FileJson, FileSpreadsheet, Globe, Lock, Palette, RotateCcw, Trash2, X } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  CheckCircle2,
+  FileJson,
+  FileSpreadsheet,
+  Globe,
+  LayoutTemplate,
+  Lock,
+  Palette,
+  Plus,
+  RotateCcw,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
-import type { Board, LinkAccess } from '../types/board';
+import type { Board, ColumnDef, LinkAccess, TaskCategory } from '../types/board';
 import { FIELD_LIMITS } from '../types/board';
 import type { ExportFormat } from '../utils/boardExport';
 import { validateBoardTitle } from '../utils/boardLogic';
+import {
+  getBoardCategories,
+  getBoardColumns,
+  sanitizeCategories,
+  sanitizeColumnId,
+  sanitizeColumns,
+} from '../utils/boardStructure';
 import { BOARD_THEMES, type BoardTheme } from '../utils/theme';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -18,6 +41,8 @@ interface BoardSettingsDrawerProps {
     description: string;
     wipLimit: number;
     linkAccess: LinkAccess;
+    columns?: ColumnDef[];
+    categories?: TaskCategory[];
   }) => Promise<void> | void;
   onDeleteBoard: () => Promise<void> | void;
   onClearAllTasks?: () => Promise<void> | void;
@@ -25,6 +50,8 @@ interface BoardSettingsDrawerProps {
   totalTaskCount?: number;
   isDemoMode?: boolean;
   onExportBoard: (format: ExportFormat) => void;
+  onOpenImport?: () => void;
+  onOpenTemplates?: () => void;
   theme: BoardTheme;
   onChangeTheme: (theme: BoardTheme) => void;
 }
@@ -42,6 +69,8 @@ export function BoardSettingsDrawer({
   totalTaskCount = 0,
   isDemoMode = false,
   onExportBoard,
+  onOpenImport,
+  onOpenTemplates,
   theme,
   onChangeTheme,
 }: BoardSettingsDrawerProps) {
@@ -49,6 +78,10 @@ export function BoardSettingsDrawer({
   const [description, setDescription] = useState(board.description);
   const [wipLimit, setWipLimit] = useState(String(board.wipLimit ?? 0));
   const [linkAccess, setLinkAccess] = useState<LinkAccess>(board.linkAccess);
+  const [columns, setColumns] = useState<ColumnDef[]>(() => getBoardColumns(board));
+  const [categories, setCategories] = useState<TaskCategory[]>(() => getBoardCategories(board));
+  const [newColTitle, setNewColTitle] = useState('');
+  const [newCategory, setNewCategory] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -62,6 +95,10 @@ export function BoardSettingsDrawer({
     setDescription(board.description);
     setWipLimit(String(board.wipLimit ?? 0));
     setLinkAccess(board.linkAccess);
+    setColumns(getBoardColumns(board).map((c) => ({ ...c })));
+    setCategories([...getBoardCategories(board)]);
+    setNewColTitle('');
+    setNewCategory('');
     setError(null);
     setConfirmingDelete(false);
     setConfirmingClearAll(false);
@@ -77,6 +114,60 @@ export function BoardSettingsDrawer({
   }, [open, onClose]);
 
   if (!open) return null;
+
+  const handleAddColumn = () => {
+    const cleanTitle = newColTitle.trim().slice(0, FIELD_LIMITS.columnTitleMax);
+    if (!cleanTitle || columns.length >= FIELD_LIMITS.maxColumns) return;
+    let id = sanitizeColumnId(cleanTitle);
+    if (columns.some((c) => c.id === id)) {
+      id = `${id}_${columns.length + 1}`.slice(0, FIELD_LIMITS.columnIdMax);
+    }
+    setColumns((prev) => [...prev, { id, title: cleanTitle, description: '' }]);
+    setNewColTitle('');
+  };
+
+  const handleMoveColumn = (idx: number, dir: -1 | 1) => {
+    const nextIdx = idx + dir;
+    if (nextIdx < 0 || nextIdx >= columns.length) return;
+    setColumns((prev) => {
+      const copy = [...prev];
+      const [item] = copy.splice(idx, 1);
+      copy.splice(nextIdx, 0, item);
+      return copy;
+    });
+  };
+
+  const handleMarkDoneColumn = (targetId: string) => {
+    setColumns((prev) =>
+      prev.map((c) =>
+        c.id === targetId
+          ? { ...c, isDone: true }
+          : { id: c.id, title: c.title, description: c.description }
+      )
+    );
+  };
+
+  const handleDeleteColumn = (targetId: string) => {
+    if (columns.length <= FIELD_LIMITS.minColumns) return;
+    setColumns((prev) => {
+      const next = prev.filter((c) => c.id !== targetId);
+      if (!next.some((c) => c.isDone)) {
+        next[next.length - 1] = { ...next[next.length - 1], isDone: true };
+      }
+      return next;
+    });
+  };
+
+  const handleAddCategory = () => {
+    const clean = newCategory.trim().slice(0, FIELD_LIMITS.categoryMaxLen);
+    if (!clean || categories.length >= FIELD_LIMITS.maxCategories) return;
+    if (categories.some((c) => c.toLowerCase() === clean.toLowerCase())) {
+      setNewCategory('');
+      return;
+    }
+    setCategories((prev) => [...prev, clean]);
+    setNewCategory('');
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -98,6 +189,8 @@ export function BoardSettingsDrawer({
         description: description.trim(),
         wipLimit: parsedWip,
         linkAccess,
+        columns: sanitizeColumns(columns),
+        categories: sanitizeCategories(categories),
       });
       onClose();
     } catch {
@@ -331,13 +424,213 @@ export function BoardSettingsDrawer({
             </div>
           </div>
 
-          {/* Backup & export */}
+          {/* Custom columns editor */}
+          {canEdit && (
+            <div className="border-t border-slate-200 pt-5 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-medium text-slate-700">Board columns</p>
+                <span className="font-mono text-[11px] text-slate-400">
+                  {columns.length}/{FIELD_LIMITS.maxColumns}
+                </span>
+              </div>
+              <p className="text-xs text-slate-500">
+                Rename, reorder, add, or remove columns. Checkmark marks the Done column.
+              </p>
+              <ul className="space-y-2">
+                {columns.map((col, idx) => (
+                  <li key={col.id} className="rounded-lg border border-slate-200 bg-slate-50 p-2 space-y-1.5">
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        maxLength={FIELD_LIMITS.columnTitleMax}
+                        value={col.title}
+                        aria-label={`Column ${idx + 1} title`}
+                        onChange={(e) =>
+                          setColumns((prev) =>
+                            prev.map((c) => (c.id === col.id ? { ...c, title: e.target.value } : c))
+                          )
+                        }
+                        className="h-8 flex-1 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-900"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleMarkDoneColumn(col.id)}
+                        title={col.isDone ? 'Done column' : 'Set as Done column'}
+                        aria-label={`Mark "${col.title}" as Done column`}
+                        className={`inline-flex h-8 w-8 items-center justify-center rounded-md cursor-pointer ${
+                          col.isDone
+                            ? 'bg-emerald-50 text-emerald-700'
+                            : 'text-slate-400 hover:bg-slate-200 hover:text-slate-700'
+                        }`}
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={() => handleMoveColumn(idx, -1)}
+                        aria-label={`Move "${col.title}" left`}
+                        className="inline-flex h-8 w-7 items-center justify-center rounded-md text-slate-500 hover:bg-slate-200 disabled:opacity-30 cursor-pointer"
+                      >
+                        <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === columns.length - 1}
+                        onClick={() => handleMoveColumn(idx, 1)}
+                        aria-label={`Move "${col.title}" right`}
+                        className="inline-flex h-8 w-7 items-center justify-center rounded-md text-slate-500 hover:bg-slate-200 disabled:opacity-30 cursor-pointer"
+                      >
+                        <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={columns.length <= FIELD_LIMITS.minColumns}
+                        onClick={() => handleDeleteColumn(col.id)}
+                        aria-label={`Delete column "${col.title}"`}
+                        title={columns.length <= FIELD_LIMITS.minColumns ? 'Minimum 2 columns required' : 'Delete column (tasks move to first column)'}
+                        className="inline-flex h-8 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-30 cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+              {columns.length < FIELD_LIMITS.maxColumns && (
+                <div className="flex items-center gap-2 pt-1">
+                  <input
+                    type="text"
+                    maxLength={FIELD_LIMITS.columnTitleMax}
+                    value={newColTitle}
+                    onChange={(e) => setNewColTitle(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddColumn();
+                      }
+                    }}
+                    placeholder="New column name (e.g. Review)"
+                    className="h-9 flex-1 rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900"
+                  />
+                  <button
+                    type="button"
+                    disabled={!newColTitle.trim()}
+                    onClick={handleAddColumn}
+                    className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-45 cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                    Add
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Editable categories editor */}
+          {canEdit && (
+            <div className="border-t border-slate-200 pt-5 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-medium text-slate-700">Categories / areas</p>
+                <span className="font-mono text-[11px] text-slate-400">
+                  {categories.length}/{FIELD_LIMITS.maxCategories}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {categories.map((cat, idx) => (
+                  <span
+                    key={`${cat}-${idx}`}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700"
+                  >
+                    <span>{cat}</span>
+                    {categories.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCategories((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                        aria-label={`Remove category "${cat}"`}
+                        className="rounded text-slate-400 hover:text-red-600 cursor-pointer"
+                      >
+                        <X className="h-3 w-3" aria-hidden="true" />
+                      </button>
+                    )}
+                  </span>
+                ))}
+              </div>
+              {categories.length < FIELD_LIMITS.maxCategories && (
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    maxLength={FIELD_LIMITS.categoryMaxLen}
+                    value={newCategory}
+                    onChange={(e) => setNewCategory(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddCategory();
+                      }
+                    }}
+                    placeholder="Add category (e.g. Marketing)"
+                    className="h-9 flex-1 rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900"
+                  />
+                  <button
+                    type="button"
+                    disabled={!newCategory.trim()}
+                    onClick={handleAddCategory}
+                    className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-45 cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                    Add
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Templates shortcut */}
+          {onOpenTemplates && (
+            <div className="border-t border-slate-200 pt-5">
+              <p className="text-xs font-medium text-slate-700">Task templates</p>
+              <p className="mt-0.5 text-xs text-slate-500">
+                {(board.templates?.length ?? 0) === 0
+                  ? 'Save reusable checklists to create tasks in one click.'
+                  : `${board.templates?.length} saved template${(board.templates?.length ?? 0) === 1 ? '' : 's'} on this board.`}
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenTemplates();
+                }}
+                className="mt-2.5 inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+              >
+                <LayoutTemplate className="h-3.5 w-3.5 text-[#2563EB]" aria-hidden="true" />
+                Manage templates
+              </button>
+            </div>
+          )}
+
+          {/* Backup, import & export */}
           <div className="border-t border-slate-200 pt-5">
-            <p className="text-xs font-medium text-slate-700">Backup &amp; export</p>
+            <p className="text-xs font-medium text-slate-700">Backup, import &amp; export</p>
             <p className="mt-0.5 text-xs text-slate-500">
-              Download all active and archived tasks as a JSON backup or spreadsheet CSV.
+              Download or restore tasks, columns, categories, and templates as JSON or CSV.
             </p>
             <div className="mt-3 flex flex-wrap items-center gap-2">
+              {onOpenImport && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenImport();
+                  }}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+                >
+                  <Upload className="h-3.5 w-3.5 text-[#2563EB]" aria-hidden="true" />
+                  Import backup
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => onExportBoard('json')}

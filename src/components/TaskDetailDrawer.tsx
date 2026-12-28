@@ -5,9 +5,11 @@ import {
   Check,
   Copy,
   CopyPlus,
+  LayoutTemplate,
   ListChecks,
   MessageSquare,
   Plus,
+  Repeat,
   Send,
   Trash2,
   X,
@@ -16,10 +18,12 @@ import { useEffect, useState, type FormEvent } from 'react';
 import type {
   BoardMember,
   BoardTask,
+  ColumnDef,
   SubtaskItem,
   TaskCategory,
   TaskComment,
   TaskPriority,
+  TaskRecurrence,
   TaskStatus,
 } from '../types/board';
 import {
@@ -34,11 +38,14 @@ import {
   getSubtaskProgress,
   validateTaskTitle,
 } from '../utils/boardLogic';
+import { RECURRENCE_OPTIONS, normalizeRecurrence } from '../utils/recurrence';
 import { Avatar } from './Avatar';
 
 interface TaskDetailDrawerProps {
   task: BoardTask | null;
   members: BoardMember[];
+  columns?: ColumnDef[];
+  categories?: TaskCategory[];
   comments: TaskComment[];
   commentsLoading: boolean;
   currentUserId: string | null;
@@ -60,9 +67,11 @@ interface TaskDetailDrawerProps {
       blocked: boolean;
       blockedReason: string;
       archived: boolean;
+      recurrence: TaskRecurrence;
       subtasks: SubtaskItem[];
     }
   ) => Promise<void> | void;
+  onSaveAsTemplate?: (task: BoardTask) => Promise<void> | void;
   onDuplicate: (task: BoardTask) => Promise<void> | void;
   onCopy?: (task: BoardTask) => void;
   onToggleArchive: (task: BoardTask, archived: boolean) => Promise<void> | void;
@@ -74,6 +83,8 @@ interface TaskDetailDrawerProps {
 export function TaskDetailDrawer({
   task,
   members,
+  columns = BOARD_COLUMNS,
+  categories = TASK_CATEGORIES,
   comments,
   commentsLoading,
   currentUserId,
@@ -82,6 +93,7 @@ export function TaskDetailDrawer({
   canDelete,
   onClose,
   onSave,
+  onSaveAsTemplate,
   onDuplicate,
   onCopy,
   onToggleArchive,
@@ -91,12 +103,13 @@ export function TaskDetailDrawer({
 }: TaskDetailDrawerProps) {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [status, setStatus] = useState<TaskStatus>('todo');
+  const [status, setStatus] = useState<TaskStatus>(columns[0]?.id ?? 'todo');
   const [priority, setPriority] = useState<TaskPriority>('medium');
-  const [category, setCategory] = useState<TaskCategory>('Product');
+  const [category, setCategory] = useState<TaskCategory>(categories[0] ?? 'Product');
   const [assigneeUid, setAssigneeUid] = useState('');
   const [assigneeName, setAssigneeName] = useState('');
   const [dueDate, setDueDate] = useState('');
+  const [recurrence, setRecurrence] = useState<TaskRecurrence>('none');
   const [blocked, setBlocked] = useState(false);
   const [blockedReason, setBlockedReason] = useState('');
   const [subtasks, setSubtasks] = useState<SubtaskItem[]>([]);
@@ -118,6 +131,7 @@ export function TaskDetailDrawer({
     setAssigneeUid(task.assigneeUid);
     setAssigneeName(task.assigneeName);
     setDueDate(task.dueDate);
+    setRecurrence(normalizeRecurrence(task.recurrence));
     setBlocked(task.blocked);
     setBlockedReason(task.blockedReason);
     setSubtasks(task.subtasks ?? []);
@@ -207,6 +221,7 @@ export function TaskDetailDrawer({
         blocked,
         blockedReason: blocked ? blockedReason.trim() : '',
         archived: task.archived,
+        recurrence,
         subtasks,
       });
       onClose();
@@ -299,6 +314,29 @@ export function TaskDetailDrawer({
                 )}
               </button>
             )}
+            {onSaveAsTemplate && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() =>
+                  void onSaveAsTemplate({
+                    ...task,
+                    title: title.trim() || task.title,
+                    description: description.trim(),
+                    status,
+                    priority,
+                    category,
+                    recurrence,
+                    subtasks,
+                  })
+                }
+                title="Save as reusable template"
+                aria-label="Save as template"
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <LayoutTemplate className="h-4 w-4" aria-hidden="true" />
+              </button>
+            )}
             <button
               type="button"
               disabled={saving}
@@ -368,7 +406,7 @@ export function TaskDetailDrawer({
                 onChange={(e) => setStatus(e.target.value as TaskStatus)}
                 className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
               >
-                {BOARD_COLUMNS.map((col) => (
+                {columns.map((col) => (
                   <option key={col.id} value={col.id}>
                     {col.title}
                   </option>
@@ -404,7 +442,10 @@ export function TaskDetailDrawer({
                 onChange={(e) => setCategory(e.target.value as TaskCategory)}
                 className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
               >
-                {TASK_CATEGORIES.map((c) => (
+                {!categories.includes(category) && (
+                  <option value={category}>{category}</option>
+                )}
+                {categories.map((c) => (
                   <option key={c} value={c}>
                     {c}
                   </option>
@@ -424,29 +465,47 @@ export function TaskDetailDrawer({
                 className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-mono tabular-nums text-slate-900 focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
               />
             </div>
-          </div>
 
-          {/* Assignee */}
-          <div>
-            <label htmlFor="detail-assignee" className="block text-xs font-medium text-slate-700">
-              Assignee
-            </label>
-            <select
-              id="detail-assignee"
-              value={assigneeUid}
-              onChange={(e) => handleAssigneeChange(e.target.value)}
-              className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
-            >
-              <option value="">Unassigned</option>
-              {members.map((member) => (
-                <option key={member.uid} value={member.uid}>
-                  {member.displayName}
-                </option>
-              ))}
-              {hasLegacyAssignee && (
-                <option value={assigneeUid}>{assigneeName || 'Former member'}</option>
-              )}
-            </select>
+            <div>
+              <label htmlFor="detail-recurrence" className="flex items-center gap-1.5 text-xs font-medium text-slate-700">
+                <Repeat className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                Repeat
+              </label>
+              <select
+                id="detail-recurrence"
+                value={recurrence}
+                onChange={(e) => setRecurrence(e.target.value as TaskRecurrence)}
+                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
+              >
+                {RECURRENCE_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="detail-assignee" className="block text-xs font-medium text-slate-700">
+                Assignee
+              </label>
+              <select
+                id="detail-assignee"
+                value={assigneeUid}
+                onChange={(e) => handleAssigneeChange(e.target.value)}
+                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
+              >
+                <option value="">Unassigned</option>
+                {members.map((member) => (
+                  <option key={member.uid} value={member.uid}>
+                    {member.displayName}
+                  </option>
+                ))}
+                {hasLegacyAssignee && (
+                  <option value={assigneeUid}>{assigneeName || 'Former member'}</option>
+                )}
+              </select>
+            </div>
           </div>
 
           {/* Blocked flag & reason */}

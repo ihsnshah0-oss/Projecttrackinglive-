@@ -4,11 +4,15 @@ import {
   FRESH_BOARD_ID,
   FRESH_OWNER_UID,
   FRESH_STORAGE_KEY,
+  LOCAL_BOARDS_STORAGE_KEY,
   clearFreshWorkspace,
   createEmptyFreshWorkspace,
   createLocalOwnerMember,
   loadFreshWorkspace,
+  loadLocalBoardsStore,
   saveFreshWorkspace,
+  saveLocalBoardsStore,
+  toLocalBoardRefs,
 } from './freshWorkspace.ts';
 
 function createMemoryStorage() {
@@ -86,4 +90,38 @@ test('loadFreshWorkspace falls back safely on malformed JSON', () => {
   const loaded = loadFreshWorkspace(storage);
   assert.equal(loaded.board.title, 'My Board');
   assert.equal(loaded.tasks.length, 0);
+});
+
+test('loadLocalBoardsStore migrates legacy v1 snapshot and persists multiple local boards', () => {
+  const storage = createMemoryStorage();
+  const v1 = createEmptyFreshWorkspace(2000);
+  v1.board.title = 'Legacy Board';
+  saveFreshWorkspace(v1, storage);
+
+  const migrated = loadLocalBoardsStore(storage);
+  assert.equal(migrated.boards.length, 1);
+  assert.equal(migrated.boards[0].board.title, 'Legacy Board');
+  assert.equal(migrated.activeBoardId, FRESH_BOARD_ID);
+
+  const second = createEmptyFreshWorkspace(3000, {
+    id: 'local_2',
+    title: 'Second Board',
+    categories: ['Marketing', 'Sales'],
+  });
+  saveLocalBoardsStore(
+    { activeBoardId: 'local_2', boards: [migrated.boards[0], second] },
+    storage
+  );
+  assert.ok(storage.getItem(LOCAL_BOARDS_STORAGE_KEY));
+
+  const reloaded = loadLocalBoardsStore(storage);
+  assert.equal(reloaded.boards.length, 2);
+  assert.equal(reloaded.activeBoardId, 'local_2');
+  assert.deepEqual(reloaded.boards[1].board.categories, ['Marketing', 'Sales']);
+
+  const refs = toLocalBoardRefs(reloaded);
+  assert.deepEqual(
+    refs.map((r) => r.title),
+    ['Legacy Board', 'Second Board']
+  );
 });

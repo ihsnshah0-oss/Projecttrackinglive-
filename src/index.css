@@ -161,6 +161,7 @@
   position: absolute;
   inset: 0 0 auto 0;
   height: var(--rb-col-top-height);
+  background: var(--rb-col-top-todo);
   pointer-events: none;
 }
 
@@ -839,12 +840,14 @@
   color: #465f87;
 }
 
+[data-theme="neon"] .text-red-600,
 [data-theme="neon"] .text-red-700,
 [data-theme="neon"] .text-red-800 {
   color: #ff5c82;
   text-shadow: 0 0 10px rgba(255, 56, 100, 0.42);
 }
 
+[data-theme="neon"] .text-amber-600,
 [data-theme="neon"] .text-amber-700,
 [data-theme="neon"] .text-amber-800 {
   color: #ffd166;

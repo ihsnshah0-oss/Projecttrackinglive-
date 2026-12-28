@@ -22,6 +22,7 @@ interface FilterBarProps {
   onSelectAll?: () => void;
   allSelected?: boolean;
   hasVisibleTasks?: boolean;
+  categories?: TaskCategory[];
 }
 
 const QUICK_FILTERS: { id: QuickFilterMode; label: string }[] = [
@@ -45,6 +46,7 @@ export function FilterBar({
   onSelectAll,
   allSelected = false,
   hasVisibleTasks = false,
+  categories = TASK_CATEGORIES,
 }: FilterBarProps) {
   const active = hasActiveFilters(filters);
 
@@ -124,7 +126,7 @@ export function FilterBar({
               className="h-9 w-full appearance-none rounded-lg border border-slate-200 bg-white pl-3 pr-8 text-xs font-medium text-slate-700 focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 cursor-pointer"
             >
               <option value="all">All areas</option>
-              {TASK_CATEGORIES.map((cat) => (
+              {categories.map((cat) => (
                 <option key={cat} value={cat}>
                   {cat}
                 </option>

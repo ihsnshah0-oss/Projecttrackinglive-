@@ -1,6 +1,7 @@
-export type TaskStatus = 'todo' | 'in_progress' | 'done';
+export type TaskStatus = string;
 export type TaskPriority = 'low' | 'medium' | 'high';
-export type TaskCategory = 'Product' | 'Design' | 'Engineering' | 'QA' | 'Ops';
+export type TaskCategory = string;
+export type TaskRecurrence = 'none' | 'daily' | 'weekly' | 'biweekly' | 'monthly';
 export type LinkAccess = 'open' | 'restricted';
 export type MemberRole = 'owner' | 'member';
 export type QuickFilterMode = 'all' | 'mine' | 'high' | 'due_soon' | 'blocked';
@@ -19,12 +20,13 @@ export interface ColumnDef {
   id: TaskStatus;
   title: string;
   description: string;
+  isDone?: boolean;
 }
 
 export const BOARD_COLUMNS: ColumnDef[] = [
   { id: 'todo', title: 'To Do', description: 'Queued and ready to start' },
   { id: 'in_progress', title: 'In Progress', description: 'Actively being worked on' },
-  { id: 'done', title: 'Done', description: 'Finished and ready to ship' },
+  { id: 'done', title: 'Done', description: 'Finished and ready to ship', isDone: true },
 ];
 
 export const TASK_CATEGORIES: TaskCategory[] = [
@@ -66,6 +68,15 @@ export const FIELD_LIMITS = {
   photoUrlMax: 500,
   detailMax: 160,
   positionMax: 10000000,
+  columnIdMax: 40,
+  columnTitleMax: 40,
+  columnDescriptionMax: 120,
+  minColumns: 2,
+  maxColumns: 10,
+  categoryMaxLen: 32,
+  maxCategories: 20,
+  templateNameMax: 60,
+  maxTemplates: 20,
 } as const;
 
 export const ID_REGEX = /^[a-zA-Z0-9_-]+$/;
@@ -75,6 +86,19 @@ export interface SubtaskItem {
   id: string;
   text: string;
   done: boolean;
+}
+
+export interface TaskTemplate {
+  id: string;
+  name: string;
+  title: string;
+  description: string;
+  status: TaskStatus;
+  priority: TaskPriority;
+  category: TaskCategory;
+  dueOffsetDays: number | null;
+  recurrence: TaskRecurrence;
+  subtasks: SubtaskItem[];
 }
 
 export interface TaskComment {
@@ -95,6 +119,9 @@ export interface Board {
   ownerId: string;
   linkAccess: LinkAccess;
   wipLimit: number; // 0 = no limit
+  columns?: ColumnDef[];
+  categories?: TaskCategory[];
+  templates?: TaskTemplate[];
   createdAt: number; // ms epoch for UI rendering
   updatedAt: number;
 }
@@ -129,6 +156,7 @@ export interface BoardTask {
   blocked: boolean;
   blockedReason: string;
   archived: boolean;
+  recurrence?: TaskRecurrence;
   subtasks: SubtaskItem[];
   createdBy: string;
   updatedBy: string;
@@ -167,5 +195,7 @@ export interface TaskDraft {
   dueDate: string;
   blocked: boolean;
   blockedReason: string;
+  recurrence?: TaskRecurrence;
   subtasks: SubtaskItem[];
 }
+

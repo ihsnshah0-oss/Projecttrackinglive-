@@ -99,15 +99,66 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidColumnDef(col) {
+      return col is map
+        && col.keys().hasAll(['id', 'title', 'description'])
+        && col.keys().hasOnly(['id', 'title', 'description', 'isDone'])
+        && isValidId(col.id)
+        && col.id.size() <= 40
+        && isNonEmptyString(col.title, 40)
+        && isOptionalString(col.description, 120)
+        && (!('isDone' in col) || col.isDone is bool);
+    }
+
+    function isValidColumnsList(list) {
+      return list is list
+        && list.size() >= 2
+        && list.size() <= 10
+        && list.all(col, isValidColumnDef(col));
+    }
+
+    function isValidCategoriesList(list) {
+      return list is list
+        && list.size() >= 1
+        && list.size() <= 20
+        && list.all(cat, isNonEmptyString(cat, 32));
+    }
+
+    function isValidTemplateItem(tpl) {
+      return tpl is map
+        && tpl.keys().hasAll(['id', 'name', 'title', 'description', 'status', 'priority', 'category', 'dueOffsetDays', 'recurrence', 'subtasks'])
+        && tpl.keys().hasOnly(['id', 'name', 'title', 'description', 'status', 'priority', 'category', 'dueOffsetDays', 'recurrence', 'subtasks'])
+        && isValidId(tpl.id)
+        && isNonEmptyString(tpl.name, 60)
+        && isNonEmptyString(tpl.title, 140)
+        && isOptionalString(tpl.description, 1200)
+        && isValidId(tpl.status)
+        && tpl.status.size() <= 40
+        && tpl.priority in ['low', 'medium', 'high']
+        && isNonEmptyString(tpl.category, 32)
+        && (tpl.dueOffsetDays == null || (tpl.dueOffsetDays is number && tpl.dueOffsetDays >= 0 && tpl.dueOffsetDays <= 365))
+        && tpl.recurrence in ['none', 'daily', 'weekly', 'biweekly', 'monthly']
+        && isValidSubtasks(tpl.subtasks);
+    }
+
+    function isValidTemplatesList(list) {
+      return list is list
+        && list.size() <= 20
+        && list.all(tpl, isValidTemplateItem(tpl));
+    }
+
     function isValidBoard(data) {
       return data.keys().hasAll(['id', 'title', 'description', 'ownerId', 'linkAccess', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'title', 'description', 'ownerId', 'linkAccess', 'wipLimit', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'description', 'ownerId', 'linkAccess', 'wipLimit', 'columns', 'categories', 'templates', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && isNonEmptyString(data.title, 80)
         && isOptionalString(data.description, 240)
         && isValidId(data.ownerId)
         && data.linkAccess in ['open', 'restricted']
         && (!('wipLimit' in data) || (data.wipLimit is number && data.wipLimit >= 0 && data.wipLimit <= 50))
+        && (!('columns' in data) || isValidColumnsList(data.columns))
+        && (!('categories' in data) || isValidCategoriesList(data.categories))
+        && (!('templates' in data) || isValidTemplatesList(data.templates))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -140,16 +191,17 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'boardId', 'title', 'description', 'status', 'priority',
           'category', 'assigneeUid', 'assigneeName', 'dueDate', 'position',
-          'blocked', 'blockedReason', 'archived', 'subtasks',
+          'blocked', 'blockedReason', 'archived', 'recurrence', 'subtasks',
           'createdBy', 'updatedBy', 'updatedByName', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.boardId)
         && isNonEmptyString(data.title, 140)
         && isOptionalString(data.description, 1200)
-        && data.status in ['todo', 'in_progress', 'done']
+        && isValidId(data.status)
+        && data.status.size() <= 40
         && data.priority in ['low', 'medium', 'high']
-        && data.category in ['Product', 'Design', 'Engineering', 'QA', 'Ops']
+        && isNonEmptyString(data.category, 32)
         && isOptionalString(data.assigneeUid, 128)
         && isOptionalString(data.assigneeName, 80)
         && isValidDateString(data.dueDate)
@@ -157,6 +209,7 @@ service cloud.firestore {
         && (!('blocked' in data) || data.blocked is bool)
         && (!('blockedReason' in data) || isOptionalString(data.blockedReason, 160))
         && (!('archived' in data) || data.archived is bool)
+        && (!('recurrence' in data) || data.recurrence in ['none', 'daily', 'weekly', 'biweekly', 'monthly'])
         && (!('subtasks' in data) || isValidSubtasks(data.subtasks))
         && isValidId(data.createdBy)
         && isValidId(data.updatedBy)
@@ -281,11 +334,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && existing().ownerId == request.auth.uid
-        && (
-          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'wipLimit', 'updatedAt'])
-          || incoming().diff(existing()).affectedKeys().hasOnly(['linkAccess', 'updatedAt'])
-          || incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'linkAccess', 'wipLimit', 'updatedAt'])
-        );
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'linkAccess', 'wipLimit', 'columns', 'categories', 'templates', 'updatedAt']);
       allow delete: if isVerified() && isValidId(boardId) && existing().ownerId == request.auth.uid;
 
       // 4. Board Members (no email PII stored)
@@ -358,7 +407,7 @@ service cloud.firestore {
             || incoming().diff(existing()).affectedKeys().hasOnly([
               'title', 'description', 'status', 'priority', 'category',
               'assigneeUid', 'assigneeName', 'dueDate', 'position',
-              'blocked', 'blockedReason', 'archived', 'subtasks',
+              'blocked', 'blockedReason', 'archived', 'recurrence', 'subtasks',
               'updatedBy', 'updatedByName', 'updatedAt'
             ])
           );

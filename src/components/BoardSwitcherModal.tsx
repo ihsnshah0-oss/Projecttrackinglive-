@@ -1,4 +1,4 @@
-import { Plus, X } from 'lucide-react';
+import { Plus, Trash2, X } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import type { BoardRef, LinkAccess } from '../types/board';
 import { FIELD_LIMITS } from '../types/board';
@@ -8,8 +8,10 @@ interface BoardSwitcherModalProps {
   open: boolean;
   boardRefs: BoardRef[];
   activeBoardId: string | null;
+  isLocalMode?: boolean;
   onClose: () => void;
   onSelectBoard: (boardId: string) => void;
+  onDeleteBoard?: (boardId: string) => void;
   onCreateBoard: (input: {
     title: string;
     description: string;
@@ -22,14 +24,16 @@ export function BoardSwitcherModal({
   open,
   boardRefs,
   activeBoardId,
+  isLocalMode = false,
   onClose,
   onSelectBoard,
+  onDeleteBoard,
   onCreateBoard,
 }: BoardSwitcherModalProps) {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [linkAccess, setLinkAccess] = useState<LinkAccess>('open');
-  const [seedSamples, setSeedSamples] = useState(true);
+  const [seedSamples, setSeedSamples] = useState(!isLocalMode);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -106,14 +110,14 @@ export function BoardSwitcherModal({
                 {boardRefs.map((ref) => {
                   const isCurrent = ref.boardId === activeBoardId;
                   return (
-                    <li key={ref.boardId}>
+                    <li key={ref.boardId} className="flex items-center">
                       <button
                         type="button"
                         onClick={() => {
                           onSelectBoard(ref.boardId);
                           onClose();
                         }}
-                        className={`flex w-full items-center justify-between px-3.5 py-2.5 text-left text-sm transition-colors cursor-pointer ${
+                        className={`flex flex-1 items-center justify-between px-3.5 py-2.5 text-left text-sm transition-colors cursor-pointer ${
                           isCurrent
                             ? 'bg-blue-50/70 font-semibold text-[#2563EB]'
                             : 'text-slate-800 hover:bg-slate-50'
@@ -121,9 +125,20 @@ export function BoardSwitcherModal({
                       >
                         <span className="truncate">{ref.title}</span>
                         <span className="ml-3 text-xs font-normal text-slate-500 capitalize shrink-0">
-                          {ref.role}
+                          {isLocalMode ? 'Local' : ref.role}
                         </span>
                       </button>
+                      {isLocalMode && onDeleteBoard && boardRefs.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteBoard(ref.boardId)}
+                          aria-label={`Delete local board "${ref.title}"`}
+                          title="Delete local board"
+                          className="mr-2 inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-600 cursor-pointer shrink-0"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      )}
                     </li>
                   );
                 })}
@@ -174,15 +189,19 @@ export function BoardSwitcherModal({
               Start with sample tasks to get going quickly
             </label>
             <div className="flex items-center justify-between pt-1">
-              <select
-                aria-label="Default link sharing access"
-                value={linkAccess}
-                onChange={(e) => setLinkAccess(e.target.value as LinkAccess)}
-                className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 focus:border-[#2563EB] focus:outline-none"
-              >
-                <option value="open">Anyone with link can update</option>
-                <option value="restricted">Members only</option>
-              </select>
+              {isLocalMode ? (
+                <span className="text-[11px] text-slate-500">Saved locally in this browser</span>
+              ) : (
+                <select
+                  aria-label="Default link sharing access"
+                  value={linkAccess}
+                  onChange={(e) => setLinkAccess(e.target.value as LinkAccess)}
+                  className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 focus:border-[#2563EB] focus:outline-none"
+                >
+                  <option value="open">Anyone with link can update</option>
+                  <option value="restricted">Members only</option>
+                </select>
+              )}
               <button
                 type="submit"
                 disabled={submitting}

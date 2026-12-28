@@ -8,6 +8,10 @@ import { TaskCard } from './TaskCard';
 
 interface BoardColumnProps {
   column: ColumnDef;
+  columns?: ColumnDef[];
+  categories?: TaskCategory[];
+  isDoneColumn?: boolean;
+  isInProgressColumn?: boolean;
   tasks: BoardTask[];
   archivedTasks?: BoardTask[];
   wipLimit?: number;
@@ -67,6 +71,10 @@ const CARD_TRANSITION = {
 
 export function BoardColumn({
   column,
+  columns,
+  categories = TASK_CATEGORIES,
+  isDoneColumn,
+  isInProgressColumn,
   tasks,
   archivedTasks = [],
   wipLimit = 0,
@@ -107,12 +115,15 @@ export function BoardColumn({
   const [isAdding, setIsAdding] = useState(false);
   const [title, setTitle] = useState('');
   const [priority, setPriority] = useState<TaskPriority>('medium');
-  const [category, setCategory] = useState<TaskCategory>('Product');
+  const [category, setCategory] = useState<TaskCategory>(categories[0] ?? 'Product');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [showArchive, setShowArchive] = useState(false);
   const [confirmClearCol, setConfirmClearCol] = useState(false);
   const [confirmClearArchive, setConfirmClearArchive] = useState(false);
+
+  const effectiveIsDone = isDoneColumn ?? Boolean(column.isDone || column.id === 'done');
+  const effectiveIsInProgress = isInProgressColumn ?? column.id === 'in_progress';
 
   useEffect(() => {
     if (tasks.length === 0) setConfirmClearCol(false);
@@ -129,12 +140,12 @@ export function BoardColumn({
   }, [composerSignal]);
 
   const activeCountForWip = totalInColumn ?? tasks.length;
-  const overWip = column.id === 'in_progress' && wipLimit > 0 && activeCountForWip > wipLimit;
+  const overWip = effectiveIsInProgress && wipLimit > 0 && activeCountForWip > wipLimit;
 
   const resetComposer = () => {
     setTitle('');
     setPriority('medium');
-    setCategory('Product');
+    setCategory(categories[0] ?? 'Product');
     setError(null);
     setIsAdding(false);
   };
@@ -186,7 +197,9 @@ export function BoardColumn({
           <div className="flex items-center gap-2">
             <span
               aria-hidden="true"
-              className={`h-2 w-2 rounded-sm ${COLUMN_ACCENT_BAR[column.id]}`}
+              className={`h-2 w-2 rounded-sm ${
+                COLUMN_ACCENT_BAR[column.id] ?? (effectiveIsDone ? 'bg-emerald-700' : effectiveIsInProgress ? 'bg-amber-600' : 'bg-sky-500')
+              }`}
             />
             <h2 className="text-sm font-semibold text-slate-900">{column.title}</h2>
             <span
@@ -195,7 +208,7 @@ export function BoardColumn({
                 overWip ? 'text-amber-700 font-semibold' : 'text-slate-500'
               }`}
             >
-              {column.id === 'in_progress' && wipLimit > 0
+              {effectiveIsInProgress && wipLimit > 0
                 ? `${tasks.length}/${wipLimit}`
                 : tasks.length}
             </span>
@@ -313,6 +326,7 @@ export function BoardColumn({
               >
                 <TaskCard
                   task={task}
+                  columns={columns}
                   isDragging={draggedTaskId === task.id}
                   isDropTargetBefore={dropTargetTaskId === task.id && draggedTaskId !== task.id}
                   isSelected={selectedTaskIds?.has(task.id) ?? false}
@@ -326,7 +340,7 @@ export function BoardColumn({
                   onOpenDetail={onOpenDetail}
                   onQuickMove={onQuickMove}
                   onToggleDone={onToggleDone}
-                  onQuickArchive={column.id === 'done' ? onQuickArchive : undefined}
+                  onQuickArchive={effectiveIsDone ? onQuickArchive : undefined}
                   canDelete={canDeleteTask ? canDeleteTask(task) : true}
                   onDeleteTask={onDeleteTask}
                   onCopyTask={onCopyTask}
@@ -339,7 +353,7 @@ export function BoardColumn({
       </div>
 
       {/* Collapsible Done Archive */}
-      {column.id === 'done' && archivedTasks.length > 0 && (
+      {effectiveIsDone && archivedTasks.length > 0 && (
         <div className="mt-3 border-t border-slate-200/80 pt-2.5">
           <button
             type="button"
@@ -502,7 +516,7 @@ export function BoardColumn({
                 onChange={(e) => setCategory(e.target.value as TaskCategory)}
                 className="h-8 flex-1 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-700 focus:border-[#2563EB] focus:outline-none"
               >
-                {TASK_CATEGORIES.map((c) => (
+                {categories.map((c) => (
                   <option key={c} value={c}>
                     {c}
                   </option>

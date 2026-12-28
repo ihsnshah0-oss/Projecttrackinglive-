@@ -8,10 +8,11 @@ import {
   ChevronRight,
   CopyPlus,
   ListChecks,
+  Repeat,
   Trash2,
 } from 'lucide-react';
 import { useState } from 'react';
-import type { BoardTask, TaskPriority, TaskStatus } from '../types/board';
+import type { BoardTask, ColumnDef, TaskPriority, TaskStatus } from '../types/board';
 import { BOARD_COLUMNS } from '../types/board';
 import {
   PRIORITY_LABELS,
@@ -19,10 +20,12 @@ import {
   getSubtaskProgress,
   isOverdue,
 } from '../utils/boardLogic';
+import { getDoneColumnId } from '../utils/boardStructure';
 
 interface ListViewProps {
   tasks: BoardTask[];
   archivedTasks: BoardTask[];
+  columns?: ColumnDef[];
   isFilteredEmpty: boolean;
   selectedTaskIds?: Set<string>;
   onToggleSelectTask?: (taskId: string) => void;
@@ -46,6 +49,7 @@ const PRIORITY_TEXT: Record<TaskPriority, string> = {
 export function ListView({
   tasks,
   archivedTasks,
+  columns = BOARD_COLUMNS,
   isFilteredEmpty,
   selectedTaskIds,
   onToggleSelectTask,
@@ -61,6 +65,7 @@ export function ListView({
 }: ListViewProps) {
   const [showArchive, setShowArchive] = useState(false);
   const [confirmClearArchive, setConfirmClearArchive] = useState(false);
+  const doneColumnId = getDoneColumnId(columns);
   const allSelected =
     tasks.length > 0 && tasks.every((t) => selectedTaskIds?.has(t.id) ?? false);
 
@@ -113,7 +118,8 @@ export function ListView({
             <tbody className="divide-y divide-slate-100 text-sm">
               {tasks.map((task) => {
                 const sub = getSubtaskProgress(task.subtasks ?? []);
-                const overdue = isOverdue(task.dueDate, task.status);
+                const isDone = task.status === doneColumnId;
+                const overdue = isOverdue(task.dueDate, isDone ? 'done' : 'todo');
                 const dueLabel = formatShortDueDate(task.dueDate);
                 const isSelected = selectedTaskIds?.has(task.id) ?? false;
                 return (
@@ -142,14 +148,22 @@ export function ListView({
                       </td>
                     )}
                     <td className={`py-2.5 pr-4 max-w-sm ${onToggleSelectTask ? 'pl-2' : 'pl-5'}`}>
-                      <button
-                        type="button"
-                        onClick={() => onOpenDetail(task)}
-                        className="block text-left font-medium text-slate-900 hover:text-[#2563EB] truncate cursor-pointer"
-                      >
-                        {task.title}
-                      </button>
-                      {task.blocked && task.status !== 'done' && (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => onOpenDetail(task)}
+                          className="block text-left font-medium text-slate-900 hover:text-[#2563EB] truncate cursor-pointer"
+                        >
+                          {task.title}
+                        </button>
+                        {task.recurrence && task.recurrence !== 'none' && (
+                          <Repeat
+                            className="h-3 w-3 shrink-0 text-[#2563EB]"
+                            aria-label={`Repeats ${task.recurrence}`}
+                          />
+                        )}
+                      </div>
+                      {task.blocked && !isDone && (
                         <p className="mt-0.5 flex items-center gap-1 text-xs text-amber-800">
                           <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
                           <span className="truncate">
@@ -166,7 +180,7 @@ export function ListView({
                           onChange={(e) => onChangeStatus(task.id, e.target.value as TaskStatus)}
                           className="h-8 appearance-none rounded-md border border-slate-200 bg-white pl-2.5 pr-7 text-xs font-medium text-slate-700 focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 cursor-pointer"
                         >
-                          {BOARD_COLUMNS.map((col) => (
+                          {columns.map((col) => (
                             <option key={col.id} value={col.id}>
                               {col.title}
                             </option>
@@ -209,13 +223,13 @@ export function ListView({
                             type="button"
                             onClick={() => onToggleDone(task)}
                             aria-label={
-                              task.status === 'done'
+                              isDone
                                 ? `Reopen "${task.title}"`
                                 : `Mark "${task.title}" done`
                             }
-                            title={task.status === 'done' ? 'Reopen to To Do' : 'Mark as Done'}
+                            title={isDone ? 'Reopen task' : 'Mark as Done'}
                             className={`inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer ${
-                              task.status === 'done'
+                              isDone
                                 ? 'text-emerald-600 hover:bg-emerald-50'
                                 : 'text-slate-400 hover:bg-emerald-50 hover:text-emerald-600'
                             }`}
@@ -234,7 +248,7 @@ export function ListView({
                             <CopyPlus className="h-3.5 w-3.5" aria-hidden="true" />
                           </button>
                         )}
-                        {task.status === 'done' && (
+                        {isDone && (
                           <button
                             type="button"
                             onClick={() => onToggleArchive(task, true)}

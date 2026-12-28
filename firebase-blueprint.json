@@ -67,6 +67,18 @@
           "type": "number",
           "description": "Optional WIP limit for the In Progress column (0 disables the limit, max 50)."
         },
+        "columns": {
+          "type": "array",
+          "description": "Custom board columns ({ id, title, description, isDone? }), 2 to 6 items."
+        },
+        "categories": {
+          "type": "array",
+          "description": "Custom task categories/areas (1 to 12 strings, up to 32 chars each)."
+        },
+        "templates": {
+          "type": "array",
+          "description": "Saved reusable task templates (up to 15 items)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -160,7 +172,8 @@
         },
         "status": {
           "type": "string",
-          "enum": ["todo", "in_progress", "done"]
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "priority": {
           "type": "string",
@@ -168,7 +181,8 @@
         },
         "category": {
           "type": "string",
-          "enum": ["Product", "Design", "Engineering", "QA", "Ops"]
+          "minLength": 1,
+          "maxLength": 32
         },
         "assigneeUid": {
           "type": "string",
@@ -195,6 +209,10 @@
         },
         "archived": {
           "type": "boolean"
+        },
+        "recurrence": {
+          "type": "string",
+          "enum": ["none", "daily", "weekly", "biweekly", "monthly"]
         },
         "subtasks": {
           "type": "array",

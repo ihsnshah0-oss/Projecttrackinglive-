@@ -117,16 +117,29 @@ test('parseTask parses task data and validates enums, positions, and subtasks', 
   assert.equal(task.subtasks.length, 2);
   assert.equal(task.subtasks[0].done, true);
 
-  // Invalid enum fallback check
-  const badEnums = parseTask('tsk_bad', 'brd_1', {
-    status: 'unknown_status',
+  // Custom column ID and category are preserved; malformed values fall back safely
+  const customTask = parseTask('tsk_custom', 'brd_1', {
+    status: 'review',
     priority: 'ultra_critical',
     category: 'Marketing',
+    recurrence: 'weekly',
+  });
+  assert.equal(customTask.status, 'review');
+  assert.equal(customTask.priority, 'medium');
+  assert.equal(customTask.category, 'Marketing');
+  assert.equal(customTask.recurrence, 'weekly');
+  assert.equal(customTask.position, 1000);
+
+  const badEnums = parseTask('tsk_bad', 'brd_1', {
+    status: 'bad status!',
+    priority: 'ultra_critical',
+    category: '',
+    recurrence: 'yearly',
   });
   assert.equal(badEnums.status, 'todo');
   assert.equal(badEnums.priority, 'medium');
   assert.equal(badEnums.category, 'Product');
-  assert.equal(badEnums.position, 1000);
+  assert.equal(badEnums.recurrence, 'none');
 });
 
 test('isPermissionDeniedError and isQuotaExceededError detect Firestore error variants', () => {

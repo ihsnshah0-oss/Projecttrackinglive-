@@ -94,7 +94,7 @@ test('buildBoardJsonBackup outputs structured board, summary, and ordered tasks 
   const raw = buildBoardJsonBackup(sampleBoard, sampleTasks, '2026-12-18T16:00:00.000Z');
   const parsed = JSON.parse(raw);
 
-  assert.equal(parsed.schemaVersion, 1);
+  assert.equal(parsed.schemaVersion, 2);
   assert.equal(parsed.exportedAt, '2026-12-18T16:00:00.000Z');
   assert.equal(parsed.board.title, 'Spring Release Board!');
   assert.equal(parsed.board.wipLimit, 3);

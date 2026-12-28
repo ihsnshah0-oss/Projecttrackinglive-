@@ -208,8 +208,12 @@ export function computeWidgetSnapshot(tasks: BoardTask[]): WidgetSnapshot {
   };
 }
 
-export function getNextToggleStatus(currentStatus: TaskStatus): TaskStatus {
-  return currentStatus === 'done' ? 'todo' : 'done';
+export function getNextToggleStatus(
+  currentStatus: TaskStatus,
+  doneColumnId: string = 'done',
+  defaultColumnId: string = 'todo'
+): TaskStatus {
+  return currentStatus === doneColumnId ? defaultColumnId : doneColumnId;
 }
 
 export function validateWidgetQuickAdd(rawTitle: string): string | null {

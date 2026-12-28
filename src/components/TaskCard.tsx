@@ -10,19 +10,21 @@ import {
   CopyPlus,
   ListChecks,
   Pencil,
+  Repeat,
   Trash2,
 } from 'lucide-react';
 import { memo, useEffect, useRef, useState, type DragEvent } from 'react';
-import type { BoardTask, TaskPriority, TaskStatus } from '../types/board';
-import { FIELD_LIMITS } from '../types/board';
+import type { BoardTask, ColumnDef, TaskPriority, TaskStatus } from '../types/board';
+import { BOARD_COLUMNS, FIELD_LIMITS } from '../types/board';
 import {
   PRIORITY_LABELS,
-  STATUS_LABELS,
   formatShortDueDate,
   getAdjacentStatus,
   getSubtaskProgress,
   isOverdue,
 } from '../utils/boardLogic';
+import { getColumnTitle, getDoneColumnId } from '../utils/boardStructure';
+import { RECURRENCE_OPTIONS } from '../utils/recurrence';
 
 interface TaskCardProps {
   task: BoardTask;
@@ -31,6 +33,7 @@ interface TaskCardProps {
   isSelected?: boolean;
   hasAnySelection?: boolean;
   canDelete?: boolean;
+  columns?: ColumnDef[];
   onToggleSelect?: (taskId: string) => void;
   onInlineUpdate?: (
     task: BoardTask,
@@ -62,6 +65,7 @@ export const TaskCard = memo(function TaskCard({
   isSelected = false,
   hasAnySelection = false,
   canDelete = true,
+  columns = BOARD_COLUMNS,
   onToggleSelect,
   onInlineUpdate,
   onDragStart,
@@ -92,11 +96,20 @@ export const TaskCard = memo(function TaskCard({
     };
   }, []);
 
-  const prevStatus = getAdjacentStatus(task.status, 'prev');
-  const nextStatus = getAdjacentStatus(task.status, 'next');
-  const overdue = isOverdue(task.dueDate, task.status);
+  const columnIds = columns.map((c) => c.id);
+  const doneColumnId = getDoneColumnId(columns);
+  const isDone = task.status === doneColumnId;
+  const prevStatus = getAdjacentStatus(task.status, 'prev', columnIds);
+  const nextStatus = getAdjacentStatus(task.status, 'next', columnIds);
+  const prevLabel = prevStatus ? getColumnTitle(columns, prevStatus) : '';
+  const nextLabel = nextStatus ? getColumnTitle(columns, nextStatus) : '';
+  const overdue = isOverdue(task.dueDate, isDone ? 'done' : 'todo');
   const dueLabel = formatShortDueDate(task.dueDate);
   const subtasks = getSubtaskProgress(task.subtasks ?? []);
+  const recurrenceLabel =
+    task.recurrence && task.recurrence !== 'none'
+      ? RECURRENCE_OPTIONS.find((r) => r.id === task.recurrence)?.shortLabel ?? ''
+      : '';
 
   const handleCopyClick = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -335,7 +348,7 @@ export const TaskCard = memo(function TaskCard({
         )}
 
         {/* Blocked notice (unboxed text + icon, never color-only) */}
-        {task.blocked && task.status !== 'done' && (
+        {task.blocked && !isDone && (
           <p className="mt-1.5 flex items-start gap-1.5 text-xs font-medium text-amber-800">
             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700" aria-hidden="true" />
             <span className="leading-snug">
@@ -365,6 +378,15 @@ export const TaskCard = memo(function TaskCard({
                 {subtasks.completed}/{subtasks.total}
               </span>
             )}
+            {recurrenceLabel && (
+              <span
+                title={`Repeats ${recurrenceLabel.toLowerCase()} when marked done`}
+                className="inline-flex items-center gap-0.5 text-[11px] font-medium text-[#2563EB] shrink-0"
+              >
+                <Repeat className="h-3 w-3" aria-hidden="true" />
+                <span className="hidden sm:inline">{recurrenceLabel}</span>
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-0.5 shrink-0">
@@ -376,10 +398,10 @@ export const TaskCard = memo(function TaskCard({
                   e.stopPropagation();
                   onToggleDone(task);
                 }}
-                aria-label={task.status === 'done' ? `Reopen "${task.title}"` : `Mark "${task.title}" done`}
-                title={task.status === 'done' ? 'Reopen to To Do' : 'Mark as Done'}
+                aria-label={isDone ? `Reopen "${task.title}"` : `Mark "${task.title}" done`}
+                title={isDone ? 'Reopen task' : 'Mark as Done'}
                 className={`inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
-                  task.status === 'done'
+                  isDone
                     ? 'text-emerald-600 hover:bg-emerald-50'
                     : 'text-slate-400 hover:bg-emerald-50 hover:text-emerald-600'
                 }`}
@@ -387,7 +409,7 @@ export const TaskCard = memo(function TaskCard({
                 <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
             )}
-            {task.status === 'done' && onQuickArchive && (
+            {isDone && onQuickArchive && (
               <button
                 type="button"
                 onClick={(e) => {
@@ -408,8 +430,8 @@ export const TaskCard = memo(function TaskCard({
                   e.stopPropagation();
                   onQuickMove(task.id, prevStatus);
                 }}
-                aria-label={`Move "${task.title}" to ${STATUS_LABELS[prevStatus]}`}
-                title={`Move to ${STATUS_LABELS[prevStatus]}`}
+                aria-label={`Move "${task.title}" to ${prevLabel}`}
+                title={`Move to ${prevLabel}`}
                 className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-800 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
               >
                 <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
@@ -422,8 +444,8 @@ export const TaskCard = memo(function TaskCard({
                   e.stopPropagation();
                   onQuickMove(task.id, nextStatus);
                 }}
-                aria-label={`Move "${task.title}" to ${STATUS_LABELS[nextStatus]}`}
-                title={`Move to ${STATUS_LABELS[nextStatus]}`}
+                aria-label={`Move "${task.title}" to ${nextLabel}`}
+                title={`Move to ${nextLabel}`}
                 className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-800 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
               >
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />

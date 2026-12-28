@@ -45,15 +45,16 @@ Output: `release/windows/SyncBoard-Setup-<version>.exe`
 
 ### Android `.apk` (Capacitor + Android Studio)
 
-Prerequisites: **JDK 17** and **Android Studio** (with Android SDK & build tools).
+Prerequisites: **Node 24+**, **JDK 21**, and **Android Studio** (with Android SDK API 37 & build tools 37.0.0).
 
 ```bash
 npm install
 npm run build
-npm install --no-save @capacitor/core @capacitor/cli @capacitor/android @capacitor-firebase/authentication
+npm install --no-save @capacitor/core@9.2.1 @capacitor/cli@9.2.1 @capacitor/android@9.2.1 @capacitor-firebase/authentication@9.0.0
 cp packaging/android/capacitor.config.json ./capacitor.config.json
 npx cap add android
 npx cap sync android
+node packaging/android/setup-android.js
 cd android && ./gradlew assembleDebug
 ```
 
