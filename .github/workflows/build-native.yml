@@ -25,7 +25,7 @@ jobs:
         run: npm run build
 
       - name: Install Electron and electron-builder
-        run: npm install --no-save electron@^45 electron-builder@^26
+        run: npm install --no-save electron@^45.8.2 electron-builder@^26.0.0
 
       - name: Package Windows .exe installer
         run: npx --yes electron-builder --config packaging/windows/electron-builder.json --win
@@ -63,11 +63,14 @@ jobs:
           npm install --no-save @capacitor/core @capacitor/cli @capacitor/android @capacitor-firebase/authentication
           cp packaging/android/capacitor.config.json ./capacitor.config.json
           npx cap add android
+          mkdir -p android/app
+          cp packaging/android/google-services.json android/app/google-services.json
           npx cap sync android
+          chmod +x android/gradlew
 
       - name: Build debug APK
         working-directory: android
-        run: ./gradlew assembleDebug
+        run: ./gradlew assembleDebug --stacktrace
 
       - name: Upload Android .apk
         uses: actions/upload-artifact@v4
