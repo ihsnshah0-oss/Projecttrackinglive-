@@ -1,4 +1,13 @@
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import { Capacitor } from '@capacitor/core';
+import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
+import {
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  signInWithCredential,
+  signInWithPopup,
+  signOut,
+  type User,
+} from 'firebase/auth';
 import { MotionConfig } from 'framer-motion';
 import {
   AlertCircle,
@@ -36,6 +45,9 @@ import { TopBar, type AppView } from './components/TopBar';
 import { WidgetPreviewView } from './components/WidgetPreviewView';
 import {
   addTaskCommentInFirestore,
+  bulkArchiveTasksInFirestore,
+  bulkAssignTasksInFirestore,
+  bulkMoveTasksInFirestore,
   commitReorderInFirestore,
   createBoardInFirestore,
   createTaskInFirestore,
@@ -663,7 +675,15 @@ export default function App() {
     setSigningIn(true);
     setAuthError(null);
     try {
-      await signInWithPopup(auth, googleProvider);
+      if (Capacitor.isNativePlatform()) {
+        const result = await FirebaseAuthentication.signInWithGoogle();
+        const idToken = result.credential?.idToken;
+        if (!idToken) throw new Error('No idToken received from Google sign-in');
+        const credential = GoogleAuthProvider.credential(idToken);
+        await signInWithCredential(auth, credential);
+      } else {
+        await signInWithPopup(auth, googleProvider);
+      }
       setShareOpen(false);
     } catch (err) {
       const code = (err as { code?: string })?.code ?? '';
@@ -677,6 +697,9 @@ export default function App() {
 
   const handleSignOut = async () => {
     try {
+      if (Capacitor.isNativePlatform()) {
+        await FirebaseAuthentication.signOut().catch(() => {});
+      }
       await signOut(auth);
       setRequestedBoardId(null);
       setActiveView('board');
@@ -1183,12 +1206,11 @@ export default function App() {
     }
 
     if (!user || !cloudBoard) return;
-    await Promise.all(
-      snapshot.map((task) =>
-        task.status !== targetStatus
-          ? handleMoveTask(task.id, targetStatus)
-          : Promise.resolve()
-      )
+    await bulkMoveTasksInFirestore(
+      cloudBoard.id,
+      user,
+      snapshot.map((t) => ({ id: t.id, status: t.status })),
+      targetStatus
     );
     showToast(`Moved ${snapshot.length} tasks to ${STATUS_LABELS[targetStatus]}`);
   };
@@ -1196,26 +1218,21 @@ export default function App() {
   const handleBulkAssign = async (assigneeUid: string, assigneeName: string) => {
     const snapshot = activeTasks.filter((t) => selectedTaskIds.has(t.id));
     if (snapshot.length === 0) return;
+    const ids = new Set(snapshot.map((s) => s.id));
     setSelectedTaskIds(new Set());
 
-    await Promise.all(
-      snapshot.map((task) =>
-        handleSaveTaskDetail(task, {
-          title: task.title,
-          description: task.description,
-          status: task.status,
-          priority: task.priority,
-          category: task.category,
-          assigneeUid,
-          assigneeName,
-          dueDate: task.dueDate,
-          blocked: task.blocked,
-          blockedReason: task.blockedReason,
-          archived: task.archived,
-          subtasks: task.subtasks ?? [],
-        })
-      )
-    );
+    if (isPreviewMode) {
+      setPreviewTasks((prev) =>
+        prev.map((t) =>
+          ids.has(t.id)
+            ? { ...t, assigneeUid, assigneeName, updatedAt: Date.now() }
+            : t
+        )
+      );
+    } else if (user && cloudBoard) {
+      await bulkAssignTasksInFirestore(cloudBoard.id, user, snapshot, assigneeUid, assigneeName);
+    }
+
     showToast(
       assigneeName
         ? `Assigned ${snapshot.length} tasks to ${assigneeName}`
@@ -1254,7 +1271,8 @@ export default function App() {
       return;
     }
 
-    await Promise.all(snapshot.map((task) => handleToggleArchive(task, true)));
+    if (!user || !cloudBoard) return;
+    await bulkArchiveTasksInFirestore(cloudBoard.id, user, snapshot);
     showToast(`Archived ${snapshot.length} tasks`);
   };
 

@@ -5,6 +5,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
@@ -40,22 +41,22 @@ import {
 import { createStarterTasks } from '../utils/demoData';
 import { OperationType, db, handleFirestoreError } from './firebase';
 
-function toMillis(value: unknown): number {
+export function toMillis(value: unknown): number {
   if (value instanceof Timestamp) return value.toMillis();
   if (typeof value === 'number') return value;
   return Date.now();
 }
 
-function getSafeDisplayName(user: User): string {
+export function getSafeDisplayName(user: User): string {
   const raw = user.displayName?.trim() || user.email?.split('@')[0] || 'Teammate';
   return raw.slice(0, FIELD_LIMITS.displayNameMax);
 }
 
-function getSafePhotoUrl(user: User): string {
+export function getSafePhotoUrl(user: User): string {
   return (user.photoURL ?? '').slice(0, FIELD_LIMITS.photoUrlMax);
 }
 
-function parseBoard(id: string, data: Record<string, unknown>): Board {
+export function parseBoard(id: string, data: Record<string, unknown>): Board {
   const rawWip = typeof data.wipLimit === 'number' ? data.wipLimit : 0;
   return {
     id,
@@ -69,7 +70,7 @@ function parseBoard(id: string, data: Record<string, unknown>): Board {
   };
 }
 
-function parseTask(id: string, boardId: string, data: Record<string, unknown>): BoardTask {
+export function parseTask(id: string, boardId: string, data: Record<string, unknown>): BoardTask {
   const subtasks = sanitizeSubtasks(
     Array.isArray(data.subtasks) ? (data.subtasks as SubtaskItem[]) : []
   );
@@ -255,7 +256,7 @@ export function subscribeBoardTasks(
   onError: (err: unknown) => void
 ): Unsubscribe {
   const path = `boards/${boardId}/tasks`;
-  const q = query(collection(db, path), limit(200));
+  const q = query(collection(db, path), orderBy('position', 'asc'), limit(200));
   return onSnapshot(
     q,
     (snap) => {
@@ -511,9 +512,32 @@ export async function updateBoardSettings(
 export async function deleteBoardInFirestore(boardId: string, userUid: string): Promise<void> {
   const path = `boards/${boardId}`;
   try {
+    const [tasksSnap, membersSnap, activitySnap] = await Promise.all([
+      getDocs(query(collection(db, 'boards', boardId, 'tasks'), limit(500))).catch(() => null),
+      getDocs(query(collection(db, 'boards', boardId, 'members'), limit(100))).catch(() => null),
+      getDocs(query(collection(db, 'boards', boardId, 'activity'), limit(100))).catch(() => null),
+    ]);
+
     const batch = writeBatch(db);
     batch.delete(doc(db, 'boards', boardId));
     batch.delete(doc(db, 'users', userUid, 'boardRefs', boardId));
+
+    if (tasksSnap) {
+      for (const taskDoc of tasksSnap.docs) {
+        batch.delete(taskDoc.ref);
+      }
+    }
+    if (membersSnap) {
+      for (const memberDoc of membersSnap.docs) {
+        batch.delete(memberDoc.ref);
+      }
+    }
+    if (activitySnap) {
+      for (const actDoc of activitySnap.docs) {
+        batch.delete(actDoc.ref);
+      }
+    }
+
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
@@ -855,5 +879,129 @@ export async function deleteTaskCommentInFirestore(
     await deleteDoc(doc(db, 'boards', boardId, 'tasks', taskId, 'comments', commentId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function bulkMoveTasksInFirestore(
+  boardId: string,
+  user: User,
+  tasks: { id: string; status: TaskStatus }[],
+  targetStatus: TaskStatus
+): Promise<void> {
+  if (tasks.length === 0) return;
+  const path = `boards/${boardId}/tasks`;
+  const displayName = getSafeDisplayName(user);
+  const actId = createSafeId('act');
+
+  try {
+    const batch = writeBatch(db);
+    for (const task of tasks) {
+      batch.update(doc(db, 'boards', boardId, 'tasks', task.id), {
+        status: targetStatus,
+        updatedBy: user.uid,
+        updatedByName: displayName,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    batch.set(doc(db, 'boards', boardId, 'activity', actId), {
+      id: actId,
+      boardId,
+      taskId: '',
+      taskTitle: '',
+      actorUid: user.uid,
+      actorName: displayName,
+      action: 'moved',
+      detail: `Moved ${tasks.length} tasks to ${STATUS_LABELS[targetStatus]}`.slice(
+        0,
+        FIELD_LIMITS.detailMax
+      ),
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function bulkAssignTasksInFirestore(
+  boardId: string,
+  user: User,
+  tasks: BoardTask[],
+  assigneeUid: string,
+  assigneeName: string
+): Promise<void> {
+  if (tasks.length === 0) return;
+  const path = `boards/${boardId}/tasks`;
+  const displayName = getSafeDisplayName(user);
+  const cleanAssigneeName = assigneeName.trim().slice(0, FIELD_LIMITS.displayNameMax);
+  const cleanAssigneeUid = assigneeUid.trim().slice(0, FIELD_LIMITS.idMax);
+  const actId = createSafeId('act');
+
+  try {
+    const batch = writeBatch(db);
+    for (const task of tasks) {
+      batch.update(doc(db, 'boards', boardId, 'tasks', task.id), {
+        assigneeUid: cleanAssigneeUid,
+        assigneeName: cleanAssigneeName,
+        updatedBy: user.uid,
+        updatedByName: displayName,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    const detail = cleanAssigneeName
+      ? `Assigned ${tasks.length} tasks to ${cleanAssigneeName}`
+      : `Unassigned ${tasks.length} tasks`;
+    batch.set(doc(db, 'boards', boardId, 'activity', actId), {
+      id: actId,
+      boardId,
+      taskId: '',
+      taskTitle: '',
+      actorUid: user.uid,
+      actorName: displayName,
+      action: 'updated',
+      detail: detail.slice(0, FIELD_LIMITS.detailMax),
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function bulkArchiveTasksInFirestore(
+  boardId: string,
+  user: User,
+  tasks: BoardTask[]
+): Promise<void> {
+  if (tasks.length === 0) return;
+  const path = `boards/${boardId}/tasks`;
+  const displayName = getSafeDisplayName(user);
+  const actId = createSafeId('act');
+
+  try {
+    const batch = writeBatch(db);
+    for (const task of tasks) {
+      batch.update(doc(db, 'boards', boardId, 'tasks', task.id), {
+        archived: true,
+        status: 'done',
+        updatedBy: user.uid,
+        updatedByName: displayName,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    batch.set(doc(db, 'boards', boardId, 'activity', actId), {
+      id: actId,
+      boardId,
+      taskId: '',
+      taskTitle: '',
+      actorUid: user.uid,
+      actorName: displayName,
+      action: 'archived',
+      detail: `Archived ${tasks.length} tasks`.slice(0, FIELD_LIMITS.detailMax),
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
