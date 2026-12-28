@@ -305,7 +305,13 @@ service cloud.firestore {
         && incoming().role == existing().role
         && incoming().joinedAt == existing().joinedAt
         && incoming().diff(existing()).affectedKeys().hasOnly(['title']);
-      allow delete: if isVerified() && isValidId(userId) && isValidId(boardId) && request.auth.uid == userId;
+      allow delete: if isVerified()
+        && isValidId(userId)
+        && isValidId(boardId)
+        && (
+          request.auth.uid == userId
+          || isBoardOwner(boardId)
+        );
     }
 
     // 3. Boards
@@ -366,7 +372,7 @@ service cloud.firestore {
           && isValidId(memberId)
           && (
             (request.auth.uid == memberId && existing().role != 'owner')
-            || (isBoardOwner(boardId) && existing().role != 'owner')
+            || isBoardOwner(boardId)
           );
       }
 
