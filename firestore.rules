@@ -39,17 +39,19 @@ service cloud.firestore {
       return val is string && val.size() <= 10 && val.matches('^$|^\\d{4}-\\d{2}-\\d{2}$');
     }
 
+    function isValidSubtaskItem(item) {
+      return item is map
+        && item.keys().hasAll(['id', 'text', 'done'])
+        && item.keys().hasOnly(['id', 'text', 'done'])
+        && isValidId(item.id)
+        && isNonEmptyString(item.text, 140)
+        && item.done is bool;
+    }
+
     function isValidSubtasks(list) {
       return list is list
         && list.size() <= 20
-        && (list.size() == 0 || (
-          list[0] is map
-          && list[0].keys().hasAll(['id', 'text', 'done'])
-          && list[0].keys().hasOnly(['id', 'text', 'done'])
-          && isValidId(list[0].id)
-          && isNonEmptyString(list[0].text, 140)
-          && list[0].done is bool
-        ));
+        && list.all(item, isValidSubtaskItem(item));
     }
 
     // Relational Master Gate helpers
