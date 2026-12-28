@@ -1,12 +1,14 @@
 {
   "appId": "app.syncboard.desktop",
   "productName": "SyncBoard",
+  "electronVersion": "45.8.2",
   "directories": {
     "output": "release/windows"
   },
   "files": [
     "dist/**/*",
     "public/pwa-512x512.png",
+    "public/icon.ico",
     "packaging/windows/electron-main.cjs",
     "package.json"
   ],
@@ -20,7 +22,7 @@
         "arch": ["x64"]
       }
     ],
-    "icon": "public/pwa-512x512.png",
+    "icon": "public/icon.ico",
     "artifactName": "SyncBoard-Setup-${version}.exe"
   },
   "nsis": {
