@@ -24,11 +24,8 @@ jobs:
       - name: Build web app
         run: npm run build
 
-      - name: Install Electron and electron-builder
-        run: npm install --no-save electron@^45.8.2 electron-builder@^26.0.0
-
       - name: Package Windows .exe installer
-        run: npx --yes electron-builder --config packaging/windows/electron-builder.json --win
+        run: npx electron-builder --config packaging/windows/electron-builder.json --win
 
       - name: Upload Windows .exe
         uses: actions/upload-artifact@v4
@@ -50,7 +47,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: 21
 
       - name: Install dependencies
         run: npm install
@@ -63,20 +60,19 @@ jobs:
           npm install --no-save @capacitor/core @capacitor/cli @capacitor/android @capacitor-firebase/authentication
           cp packaging/android/capacitor.config.json ./capacitor.config.json
           npx cap add android
-          mkdir -p android/app
-          cp packaging/android/google-services.json android/app/google-services.json
+          node packaging/android/setup-android.js
           npx cap sync android
           chmod +x android/gradlew
 
       - name: Build debug APK
         working-directory: android
-        run: ./gradlew assembleDebug --stacktrace
+        run: ./gradlew assembleDebug --no-daemon --stacktrace
 
       - name: Upload Android .apk
         uses: actions/upload-artifact@v4
         with:
           name: SyncBoard-Android-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: android/app/build/outputs/apk/debug/*.apk
 
   publish-release:
     name: Publish Release Assets
