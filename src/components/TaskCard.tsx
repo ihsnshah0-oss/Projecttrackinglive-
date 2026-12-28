@@ -5,10 +5,12 @@ import {
   ArrowRight,
   Calendar,
   Check,
+  CheckCircle2,
   Copy,
   CopyPlus,
   ListChecks,
   Pencil,
+  Trash2,
 } from 'lucide-react';
 import { memo, useEffect, useRef, useState, type DragEvent } from 'react';
 import type { BoardTask, TaskPriority, TaskStatus } from '../types/board';
@@ -28,6 +30,7 @@ interface TaskCardProps {
   isDropTargetBefore: boolean;
   isSelected?: boolean;
   hasAnySelection?: boolean;
+  canDelete?: boolean;
   onToggleSelect?: (taskId: string) => void;
   onInlineUpdate?: (
     task: BoardTask,
@@ -39,7 +42,9 @@ interface TaskCardProps {
   onDropOnCard: (taskId: string, e: DragEvent<HTMLElement>) => void;
   onOpenDetail: (task: BoardTask) => void;
   onQuickMove: (taskId: string, targetStatus: TaskStatus) => void;
+  onToggleDone?: (task: BoardTask) => void;
   onQuickArchive?: (task: BoardTask) => void;
+  onDeleteTask?: (task: BoardTask) => void;
   onCopyTask?: (task: BoardTask) => void;
   onDuplicateTask?: (task: BoardTask) => void;
 }
@@ -56,6 +61,7 @@ export const TaskCard = memo(function TaskCard({
   isDropTargetBefore,
   isSelected = false,
   hasAnySelection = false,
+  canDelete = true,
   onToggleSelect,
   onInlineUpdate,
   onDragStart,
@@ -64,7 +70,9 @@ export const TaskCard = memo(function TaskCard({
   onDropOnCard,
   onOpenDetail,
   onQuickMove,
+  onToggleDone,
   onQuickArchive,
+  onDeleteTask,
   onCopyTask,
   onDuplicateTask,
 }: TaskCardProps) {
@@ -139,8 +147,8 @@ export const TaskCard = memo(function TaskCard({
                 : 'border-slate-200 hover:border-slate-300'
         }`}
       >
-        {/* Auto-revealing micro-toolbar (Quick Edit / Copy / Duplicate) */}
-        {(onInlineUpdate || onCopyTask || onDuplicateTask) && !editingTitle && (
+        {/* Auto-revealing micro-toolbar (Quick Edit / Copy / Duplicate / Delete) */}
+        {(onInlineUpdate || onCopyTask || onDuplicateTask || (canDelete && onDeleteTask)) && !editingTitle && (
           <div className="absolute right-2 top-2 z-10 flex items-center gap-0.5 rounded-lg border border-slate-200 bg-white p-0.5 shadow-sm opacity-0 transition-opacity duration-100 group-hover:opacity-100 focus-within:opacity-100">
             {onInlineUpdate && (
               <button
@@ -186,11 +194,26 @@ export const TaskCard = memo(function TaskCard({
                 <CopyPlus className="h-3 w-3" aria-hidden="true" />
               </button>
             )}
+            {canDelete && onDeleteTask && (
+              <button
+                type="button"
+                data-testid={`delete-task-${task.id}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDeleteTask(task);
+                }}
+                aria-label={`Delete "${task.title}"`}
+                title="Delete task (undo with Ctrl+Z)"
+                className="inline-flex h-6 w-6 items-center justify-center rounded-md text-slate-500 hover:bg-red-50 hover:text-red-600 transition-colors cursor-pointer"
+              >
+                <Trash2 className="h-3 w-3" aria-hidden="true" />
+              </button>
+            )}
           </div>
         )}
 
         {/* Metadata line + multi-select checkbox */}
-        <div className="flex items-center justify-between gap-2 text-xs text-slate-500 pr-0 group-hover:pr-20">
+        <div className="flex items-center justify-between gap-2 text-xs text-slate-500 pr-0 group-hover:pr-28 group-focus-within:pr-28">
           <div className="flex items-center gap-1.5 min-w-0 truncate">
             {onToggleSelect && (
               <button
@@ -345,6 +368,25 @@ export const TaskCard = memo(function TaskCard({
           </div>
 
           <div className="flex items-center gap-0.5 shrink-0">
+            {onToggleDone && (
+              <button
+                type="button"
+                data-testid={`toggle-done-${task.id}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleDone(task);
+                }}
+                aria-label={task.status === 'done' ? `Reopen "${task.title}"` : `Mark "${task.title}" done`}
+                title={task.status === 'done' ? 'Reopen to To Do' : 'Mark as Done'}
+                className={`inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
+                  task.status === 'done'
+                    ? 'text-emerald-600 hover:bg-emerald-50'
+                    : 'text-slate-400 hover:bg-emerald-50 hover:text-emerald-600'
+                }`}
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            )}
             {task.status === 'done' && onQuickArchive && (
               <button
                 type="button"

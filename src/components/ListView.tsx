@@ -3,9 +3,12 @@ import {
   Archive,
   ArchiveRestore,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
+  CopyPlus,
   ListChecks,
+  Trash2,
 } from 'lucide-react';
 import { useState } from 'react';
 import type { BoardTask, TaskPriority, TaskStatus } from '../types/board';
@@ -26,7 +29,12 @@ interface ListViewProps {
   onToggleSelectAll?: (taskIds: string[]) => void;
   onOpenDetail: (task: BoardTask) => void;
   onChangeStatus: (taskId: string, targetStatus: TaskStatus) => void;
+  onToggleDone?: (task: BoardTask) => void;
+  onDuplicateTask?: (task: BoardTask) => void;
+  onDeleteTask?: (task: BoardTask) => void;
+  canDeleteTask?: (task: BoardTask) => boolean;
   onToggleArchive: (task: BoardTask, archived: boolean) => void;
+  onClearArchive?: () => Promise<void> | void;
 }
 
 const PRIORITY_TEXT: Record<TaskPriority, string> = {
@@ -44,9 +52,15 @@ export function ListView({
   onToggleSelectAll,
   onOpenDetail,
   onChangeStatus,
+  onToggleDone,
+  onDuplicateTask,
+  onDeleteTask,
+  canDeleteTask,
   onToggleArchive,
+  onClearArchive,
 }: ListViewProps) {
   const [showArchive, setShowArchive] = useState(false);
+  const [confirmClearArchive, setConfirmClearArchive] = useState(false);
   const allSelected =
     tasks.length > 0 && tasks.every((t) => selectedTaskIds?.has(t.id) ?? false);
 
@@ -188,20 +202,61 @@ export function ListView({
                     >
                       {dueLabel || '—'}
                     </td>
-                    <td className="py-2.5 pl-3 pr-5 text-right">
-                      {task.status === 'done' ? (
-                        <button
-                          type="button"
-                          onClick={() => onToggleArchive(task, true)}
-                          aria-label={`Archive "${task.title}"`}
-                          className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-800 cursor-pointer"
-                        >
-                          <Archive className="h-3.5 w-3.5" aria-hidden="true" />
-                          Archive
-                        </button>
-                      ) : (
-                        <span className="text-xs text-slate-300">—</span>
-                      )}
+                    <td className="py-2.5 pl-3 pr-5 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center justify-end gap-0.5">
+                        {onToggleDone && (
+                          <button
+                            type="button"
+                            onClick={() => onToggleDone(task)}
+                            aria-label={
+                              task.status === 'done'
+                                ? `Reopen "${task.title}"`
+                                : `Mark "${task.title}" done`
+                            }
+                            title={task.status === 'done' ? 'Reopen to To Do' : 'Mark as Done'}
+                            className={`inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer ${
+                              task.status === 'done'
+                                ? 'text-emerald-600 hover:bg-emerald-50'
+                                : 'text-slate-400 hover:bg-emerald-50 hover:text-emerald-600'
+                            }`}
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        )}
+                        {onDuplicateTask && (
+                          <button
+                            type="button"
+                            onClick={() => onDuplicateTask(task)}
+                            aria-label={`Duplicate "${task.title}"`}
+                            title="Duplicate task"
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-800 cursor-pointer"
+                          >
+                            <CopyPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        )}
+                        {task.status === 'done' && (
+                          <button
+                            type="button"
+                            onClick={() => onToggleArchive(task, true)}
+                            aria-label={`Archive "${task.title}"`}
+                            title="Archive task"
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-800 cursor-pointer"
+                          >
+                            <Archive className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        )}
+                        {onDeleteTask && (canDeleteTask ? canDeleteTask(task) : true) && (
+                          <button
+                            type="button"
+                            onClick={() => onDeleteTask(task)}
+                            aria-label={`Delete "${task.title}"`}
+                            title="Delete task"
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-red-50 hover:text-red-600 cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 );
@@ -214,24 +269,56 @@ export function ListView({
       {/* Collapsible archive rows */}
       {archivedTasks.length > 0 && (
         <div className="rounded-xl border border-slate-200 bg-white">
-          <button
-            type="button"
-            aria-expanded={showArchive}
-            onClick={() => setShowArchive((prev) => !prev)}
-            className="flex w-full items-center justify-between px-5 py-3 text-xs font-medium text-slate-600 hover:bg-slate-50 transition-colors cursor-pointer rounded-xl"
-          >
-            <span className="inline-flex items-center gap-2">
+          <div className="flex w-full items-center justify-between px-5 py-3">
+            <button
+              type="button"
+              aria-expanded={showArchive}
+              onClick={() => setShowArchive((prev) => !prev)}
+              className="flex flex-1 items-center gap-2 text-left text-xs font-medium text-slate-600 hover:text-slate-900 transition-colors cursor-pointer"
+            >
               {showArchive ? (
                 <ChevronDown className="h-4 w-4" aria-hidden="true" />
               ) : (
                 <ChevronRight className="h-4 w-4" aria-hidden="true" />
               )}
-              Archived tasks
-            </span>
-            <span className="font-mono tabular-nums text-slate-500">
-              {archivedTasks.length}
-            </span>
-          </button>
+              <span>Archived tasks</span>
+              <span className="font-mono tabular-nums text-slate-500">
+                ({archivedTasks.length})
+              </span>
+            </button>
+            {onClearArchive && (
+              confirmClearArchive ? (
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmClearArchive(false);
+                      void onClearArchive();
+                    }}
+                    className="rounded-md bg-red-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-red-700 cursor-pointer"
+                  >
+                    Clear archive?
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearArchive(false)}
+                    className="rounded-md px-2 py-1 text-[11px] font-medium text-slate-500 hover:bg-slate-100 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearArchive(true)}
+                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-slate-500 hover:bg-red-50 hover:text-red-600 transition-colors cursor-pointer shrink-0"
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  Clear archive
+                </button>
+              )
+            )}
+          </div>
 
           {showArchive && (
             <ul className="divide-y divide-slate-100 border-t border-slate-200">

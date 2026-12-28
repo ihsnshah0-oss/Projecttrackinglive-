@@ -1,4 +1,4 @@
-import { Check, FileJson, FileSpreadsheet, Globe, Lock, Palette, Trash2, X } from 'lucide-react';
+import { Check, FileJson, FileSpreadsheet, Globe, Lock, Palette, RotateCcw, Trash2, X } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import type { Board, LinkAccess } from '../types/board';
 import { FIELD_LIMITS } from '../types/board';
@@ -20,6 +20,10 @@ interface BoardSettingsDrawerProps {
     linkAccess: LinkAccess;
   }) => Promise<void> | void;
   onDeleteBoard: () => Promise<void> | void;
+  onClearAllTasks?: () => Promise<void> | void;
+  onResetDemoBoard?: () => void;
+  totalTaskCount?: number;
+  isDemoMode?: boolean;
   onExportBoard: (format: ExportFormat) => void;
   theme: BoardTheme;
   onChangeTheme: (theme: BoardTheme) => void;
@@ -33,6 +37,10 @@ export function BoardSettingsDrawer({
   onClose,
   onSaveSettings,
   onDeleteBoard,
+  onClearAllTasks,
+  onResetDemoBoard,
+  totalTaskCount = 0,
+  isDemoMode = false,
   onExportBoard,
   theme,
   onChangeTheme,
@@ -44,6 +52,7 @@ export function BoardSettingsDrawer({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [confirmingClearAll, setConfirmingClearAll] = useState(false);
 
   const canEdit = isOwner || isPreviewMode;
 
@@ -55,6 +64,7 @@ export function BoardSettingsDrawer({
     setLinkAccess(board.linkAccess);
     setError(null);
     setConfirmingDelete(false);
+    setConfirmingClearAll(false);
   }, [open, board]);
 
   useEffect(() => {
@@ -358,39 +368,104 @@ export function BoardSettingsDrawer({
             </div>
           </div>
 
-          {!isPreviewMode && isOwner && (
-            <div className="border-t border-slate-200 pt-5">
+          {(canEdit || (!isPreviewMode && isOwner)) && (onClearAllTasks || (isDemoMode && onResetDemoBoard) || (!isPreviewMode && isOwner)) && (
+            <div className="border-t border-slate-200 pt-5 space-y-4">
               <p className="text-xs font-semibold text-red-700">Danger zone</p>
-              <p className="mt-1 text-xs text-slate-500">
-                Deleting this board removes it from your workspace permanently.
-              </p>
-              {confirmingDelete ? (
-                <div className="mt-3 flex items-center gap-2">
+
+              {canEdit && onClearAllTasks && (
+                <div>
+                  <p className="text-xs text-slate-500">
+                    Clear all active and archived tasks from this board (can be undone with Ctrl+Z).
+                  </p>
+                  {confirmingClearAll ? (
+                    <div className="mt-2.5 flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={async () => {
+                          setConfirmingClearAll(false);
+                          await onClearAllTasks();
+                          onClose();
+                        }}
+                        className="rounded-lg bg-red-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-red-700 cursor-pointer disabled:opacity-50"
+                      >
+                        Confirm clear all tasks
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmingClearAll(false)}
+                        className="rounded-lg px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={totalTaskCount === 0}
+                      onClick={() => setConfirmingClearAll(true)}
+                      className="mt-2.5 inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      Clear all tasks ({totalTaskCount})
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {isDemoMode && onResetDemoBoard && (
+                <div>
+                  <p className="text-xs text-slate-500">
+                    Restore the original sample tasks on the demo board.
+                  </p>
                   <button
                     type="button"
-                    disabled={saving}
-                    onClick={handleDelete}
-                    className="rounded-lg bg-red-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-red-700 cursor-pointer disabled:opacity-50"
+                    onClick={() => {
+                      onResetDemoBoard();
+                      onClose();
+                    }}
+                    className="mt-2.5 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
                   >
-                    Confirm delete board
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmingDelete(false)}
-                    className="rounded-lg px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100 cursor-pointer"
-                  >
-                    Cancel
+                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                    Reset demo board
                   </button>
                 </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setConfirmingDelete(true)}
-                  className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50 transition-colors cursor-pointer"
-                >
-                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  Delete board
-                </button>
+              )}
+
+              {!isPreviewMode && isOwner && (
+                <div>
+                  <p className="text-xs text-slate-500">
+                    Deleting this board removes it from your workspace permanently.
+                  </p>
+                  {confirmingDelete ? (
+                    <div className="mt-2.5 flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={handleDelete}
+                        className="rounded-lg bg-red-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-red-700 cursor-pointer disabled:opacity-50"
+                      >
+                        Confirm delete board
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmingDelete(false)}
+                        className="rounded-lg px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmingDelete(true)}
+                      className="mt-2.5 inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50 transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      Delete board
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           )}

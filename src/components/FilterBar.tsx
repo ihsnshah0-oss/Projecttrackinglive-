@@ -1,4 +1,4 @@
-import { ChevronDown, Search, X } from 'lucide-react';
+import { CheckSquare, ChevronDown, Search, X } from 'lucide-react';
 import type { RefObject } from 'react';
 import type {
   QuickFilterMode,
@@ -19,6 +19,9 @@ interface FilterBarProps {
   totalCount: number;
   canFilterMine: boolean;
   searchInputRef?: RefObject<HTMLInputElement | null>;
+  onSelectAll?: () => void;
+  allSelected?: boolean;
+  hasVisibleTasks?: boolean;
 }
 
 const QUICK_FILTERS: { id: QuickFilterMode; label: string }[] = [
@@ -39,6 +42,9 @@ export function FilterBar({
   totalCount,
   canFilterMine,
   searchInputRef,
+  onSelectAll,
+  allSelected = false,
+  hasVisibleTasks = false,
 }: FilterBarProps) {
   const active = hasActiveFilters(filters);
 
@@ -172,14 +178,28 @@ export function FilterBar({
             />
           </div>
 
-          {/* Tabular task count + optional clear button aligned symmetrically */}
+          {/* Tabular task count + clear + select-all controls aligned symmetrically */}
           <div className="flex h-9 items-center justify-end gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3">
+            {onSelectAll && hasVisibleTasks && (
+              <button
+                type="button"
+                data-testid="filterbar-select-all"
+                onClick={onSelectAll}
+                title={allSelected ? 'Deselect all tasks (Esc)' : 'Select all visible tasks (Ctrl+A)'}
+                className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-[#2563EB] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] rounded-sm"
+              >
+                <CheckSquare className="h-3.5 w-3.5" aria-hidden="true" />
+                {allSelected ? 'None' : 'Select all'}
+              </button>
+            )}
             {active && (
               <button
                 type="button"
+                data-testid="filterbar-clear-filters"
                 onClick={() =>
                   onChange({ search: '', quickFilter: 'all', category: 'all', assignee: 'all' })
                 }
+                title="Clear all filters (Shift+X)"
                 className="text-xs font-semibold text-[#2563EB] hover:text-[#1D4ED8] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] rounded-sm"
               >
                 Clear

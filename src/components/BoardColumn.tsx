@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArchiveRestore, ChevronDown, ChevronRight, ClipboardPaste, Plus } from 'lucide-react';
+import { ArchiveRestore, ChevronDown, ChevronRight, ClipboardPaste, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useState, type DragEvent, type FormEvent } from 'react';
 import type { BoardTask, ColumnDef, TaskCategory, TaskPriority, TaskStatus } from '../types/board';
 import { FIELD_LIMITS, TASK_CATEGORIES, TASK_PRIORITIES } from '../types/board';
@@ -25,7 +25,12 @@ interface BoardColumnProps {
   onColumnDrop: (status: TaskStatus, e: DragEvent<HTMLElement>) => void;
   onOpenDetail: (task: BoardTask) => void;
   onQuickMove: (taskId: string, targetStatus: TaskStatus) => void;
+  onToggleDone?: (task: BoardTask) => void;
   onQuickArchive?: (task: BoardTask) => void;
+  onDeleteTask?: (task: BoardTask) => void;
+  canDeleteTask?: (task: BoardTask) => boolean;
+  onClearColumn?: (status: TaskStatus) => Promise<void> | void;
+  onClearArchive?: () => Promise<void> | void;
   onRestoreArchived?: (task: BoardTask) => void;
   onCopyTask?: (task: BoardTask) => void;
   onDuplicateTask?: (task: BoardTask) => void;
@@ -79,7 +84,12 @@ export function BoardColumn({
   onColumnDrop,
   onOpenDetail,
   onQuickMove,
+  onToggleDone,
   onQuickArchive,
+  onDeleteTask,
+  canDeleteTask,
+  onClearColumn,
+  onClearArchive,
   onRestoreArchived,
   onCopyTask,
   onDuplicateTask,
@@ -101,6 +111,16 @@ export function BoardColumn({
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [showArchive, setShowArchive] = useState(false);
+  const [confirmClearCol, setConfirmClearCol] = useState(false);
+  const [confirmClearArchive, setConfirmClearArchive] = useState(false);
+
+  useEffect(() => {
+    if (tasks.length === 0) setConfirmClearCol(false);
+  }, [tasks.length]);
+
+  useEffect(() => {
+    if (archivedTasks.length === 0) setConfirmClearArchive(false);
+  }, [archivedTasks.length]);
 
   useEffect(() => {
     if (composerSignal > 0) {
@@ -193,9 +213,44 @@ export function BoardColumn({
           </p>
         </div>
 
-        {/* Auto-revealing column actions: Paste copied task + Quick add */}
+        {/* Auto-revealing column actions: Clear column + Paste copied task + Quick add */}
         <div className="flex items-center gap-1 shrink-0">
-          {onPasteTask && (
+          {onClearColumn && tasks.length > 0 && (
+            confirmClearCol ? (
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  data-testid={`confirm-clear-column-${column.id}`}
+                  onClick={() => {
+                    setConfirmClearCol(false);
+                    void onClearColumn(column.id);
+                  }}
+                  className="rounded-md bg-red-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-red-700 cursor-pointer"
+                >
+                  Clear?
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearCol(false)}
+                  className="rounded-md px-1.5 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-200/70 cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                data-testid={`clear-column-${column.id}`}
+                onClick={() => setConfirmClearCol(true)}
+                aria-label={`Clear all tasks in ${column.title}`}
+                title={`Clear ${column.title} column`}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-transparent text-slate-500 opacity-0 transition-all hover:border-red-200 hover:bg-red-50 hover:text-red-600 group-hover/col:opacity-100 focus-visible:opacity-100 cursor-pointer"
+              >
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            )
+          )}
+          {onPasteTask && !confirmClearCol && (
             <button
               type="button"
               onClick={() => onPasteTask(column.id)}
@@ -211,15 +266,17 @@ export function BoardColumn({
               <ClipboardPaste className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => setIsAdding(true)}
-            aria-label={`Quick add to ${column.title}`}
-            title={`New task in ${column.title} (N)`}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-transparent text-slate-500 opacity-0 transition-all hover:border-slate-200 hover:bg-white hover:text-slate-900 group-hover/col:opacity-100 focus-visible:opacity-100 cursor-pointer"
-          >
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
+          {!confirmClearCol && (
+            <button
+              type="button"
+              onClick={() => setIsAdding(true)}
+              aria-label={`Quick add to ${column.title}`}
+              title={`New task in ${column.title} (N)`}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-transparent text-slate-500 opacity-0 transition-all hover:border-slate-200 hover:bg-white hover:text-slate-900 group-hover/col:opacity-100 focus-visible:opacity-100 cursor-pointer"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          )}
         </div>
       </div>
 
@@ -268,7 +325,10 @@ export function BoardColumn({
                   onDropOnCard={(targetId, e) => onCardDrop(targetId, column.id, e)}
                   onOpenDetail={onOpenDetail}
                   onQuickMove={onQuickMove}
+                  onToggleDone={onToggleDone}
                   onQuickArchive={column.id === 'done' ? onQuickArchive : undefined}
+                  canDelete={canDeleteTask ? canDeleteTask(task) : true}
+                  onDeleteTask={onDeleteTask}
                   onCopyTask={onCopyTask}
                   onDuplicateTask={onDuplicateTask}
                 />
@@ -310,7 +370,42 @@ export function BoardColumn({
                 transition={{ duration: 0.2, ease: 'easeOut' }}
                 className="overflow-hidden"
               >
-                <ul className="mt-2 space-y-1.5">
+                <div className="mt-2">
+                  {onClearArchive && (
+                    <div className="mb-1.5 flex items-center justify-end px-1">
+                      {confirmClearArchive ? (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmClearArchive(false);
+                              void onClearArchive();
+                            }}
+                            className="rounded-md bg-red-600 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-red-700 cursor-pointer"
+                          >
+                            Clear archive?
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmClearArchive(false)}
+                            className="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-slate-500 hover:bg-slate-200/70 cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmClearArchive(true)}
+                          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-slate-500 hover:bg-red-50 hover:text-red-600 cursor-pointer"
+                        >
+                          <Trash2 className="h-3 w-3" aria-hidden="true" />
+                          Clear archive
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  <ul className="space-y-1.5">
                   <AnimatePresence mode="popLayout" initial={false}>
                     {archivedTasks.map((item) => (
                       <motion.li
@@ -343,7 +438,8 @@ export function BoardColumn({
                       </motion.li>
                     ))}
                   </AnimatePresence>
-                </ul>
+                  </ul>
+                </div>
               </motion.div>
             )}
           </AnimatePresence>

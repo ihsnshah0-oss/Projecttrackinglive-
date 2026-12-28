@@ -1005,3 +1005,118 @@ export async function bulkArchiveTasksInFirestore(
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
+
+export async function bulkDeleteTasksInFirestore(
+  boardId: string,
+  user: User,
+  tasks: BoardTask[],
+  activityDetail?: string
+): Promise<void> {
+  if (tasks.length === 0) return;
+  const path = `boards/${boardId}/tasks`;
+  const displayName = getSafeDisplayName(user);
+  const CHUNK_SIZE = 400;
+
+  try {
+    for (let i = 0; i < tasks.length; i += CHUNK_SIZE) {
+      const chunk = tasks.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      for (const task of chunk) {
+        batch.delete(doc(db, 'boards', boardId, 'tasks', task.id));
+      }
+      if (i + CHUNK_SIZE >= tasks.length) {
+        const actId = createSafeId('act');
+        batch.set(doc(db, 'boards', boardId, 'activity', actId), {
+          id: actId,
+          boardId,
+          taskId: '',
+          taskTitle: '',
+          actorUid: user.uid,
+          actorName: displayName,
+          action: 'deleted',
+          detail: (activityDetail ?? `Deleted ${tasks.length} ${tasks.length === 1 ? 'task' : 'tasks'}`).slice(
+            0,
+            FIELD_LIMITS.detailMax
+          ),
+          createdAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function restoreTasksInFirestore(
+  boardId: string,
+  user: User,
+  tasks: BoardTask[],
+  activityDetail?: string
+): Promise<void> {
+  if (tasks.length === 0) return;
+  const path = `boards/${boardId}/tasks`;
+  const displayName = getSafeDisplayName(user);
+  const CHUNK_SIZE = 400;
+
+  try {
+    for (let i = 0; i < tasks.length; i += CHUNK_SIZE) {
+      const chunk = tasks.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      for (const task of chunk) {
+        const clean = sanitizeTaskPayload({
+          title: task.title,
+          description: task.description,
+          assigneeName: task.assigneeName,
+          dueDate: task.dueDate,
+          blocked: task.blocked,
+          blockedReason: task.blockedReason,
+          subtasks: task.subtasks ?? [],
+        });
+        batch.set(doc(db, 'boards', boardId, 'tasks', task.id), {
+          id: task.id,
+          boardId,
+          title: clean.title,
+          description: clean.description,
+          status: task.status,
+          priority: task.priority,
+          category: task.category,
+          assigneeUid: task.assigneeUid.slice(0, FIELD_LIMITS.idMax),
+          assigneeName: clean.assigneeName,
+          dueDate: clean.dueDate,
+          position: Math.max(0, Math.min(task.position, FIELD_LIMITS.positionMax)),
+          blocked: clean.blocked,
+          blockedReason: clean.blockedReason,
+          archived: task.archived,
+          subtasks: clean.subtasks,
+          createdBy: user.uid,
+          updatedBy: user.uid,
+          updatedByName: displayName,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      if (i + CHUNK_SIZE >= tasks.length) {
+        const actId = createSafeId('act');
+        batch.set(doc(db, 'boards', boardId, 'activity', actId), {
+          id: actId,
+          boardId,
+          taskId: '',
+          taskTitle: '',
+          actorUid: user.uid,
+          actorName: displayName,
+          action: 'created',
+          detail: (activityDetail ?? `Restored ${tasks.length} ${tasks.length === 1 ? 'task' : 'tasks'}`).slice(
+            0,
+            FIELD_LIMITS.detailMax
+          ),
+          createdAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+

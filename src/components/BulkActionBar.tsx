@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { Archive, ArrowRightLeft, UserCheck, X } from 'lucide-react';
+import { Archive, ArrowRightLeft, Trash2, UserCheck, X } from 'lucide-react';
 import { useState } from 'react';
 import type { BoardMember, TaskStatus } from '../types/board';
 import { BOARD_COLUMNS } from '../types/board';
@@ -10,6 +10,7 @@ interface BulkActionBarProps {
   onBulkMove: (status: TaskStatus) => void;
   onBulkAssign: (assigneeUid: string, assigneeName: string) => void;
   onBulkArchive: () => void;
+  onBulkDelete?: () => void;
   onClear: () => void;
 }
 
@@ -19,6 +20,7 @@ export function BulkActionBar({
   onBulkMove,
   onBulkAssign,
   onBulkArchive,
+  onBulkDelete,
   onClear,
 }: BulkActionBarProps) {
   const [assigneeValue, setAssigneeValue] = useState('');
@@ -99,6 +101,18 @@ export function BulkActionBar({
               <Archive className="h-3.5 w-3.5" aria-hidden="true" />
               Archive
             </button>
+
+            {onBulkDelete && (
+              <button
+                type="button"
+                data-testid="bulk-delete-button"
+                onClick={onBulkDelete}
+                className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-red-700 hover:bg-red-50 transition-colors cursor-pointer"
+              >
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                Delete
+              </button>
+            )}
 
             <button
               type="button"

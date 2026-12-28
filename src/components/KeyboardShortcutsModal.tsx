@@ -17,6 +17,11 @@ const SHORTCUT_GROUPS: { title: string; items: ShortcutRow[] }[] = [
     title: 'Actions & Clipboard',
     items: [
       { keys: ['Ctrl', 'K'], label: 'Open command palette & quick search' },
+      { keys: ['Ctrl', 'Z'], label: 'Undo last move, archive, delete, or clear' },
+      { keys: ['Ctrl', 'A'], label: 'Select all visible tasks' },
+      { keys: ['Delete'], label: 'Delete selected task(s)' },
+      { keys: ['E'], label: 'Open/edit single selected task' },
+      { keys: ['Shift', 'X'], label: 'Clear all active search & filters' },
       { keys: ['N'], label: 'New task in focused column' },
       { keys: ['/'], label: 'Focus search & filter bar' },
       { keys: ['V'], label: 'Paste copied task into focused column' },
@@ -43,7 +48,7 @@ const SHORTCUT_GROUPS: { title: string; items: ShortcutRow[] }[] = [
     title: 'General',
     items: [
       { keys: ['?'], label: 'Show or hide keyboard shortcuts' },
-      { keys: ['Esc'], label: 'Close open modal, drawer, or composer' },
+      { keys: ['Esc'], label: 'Close open modal/drawer or clear selection' },
     ],
   },
 ];
