@@ -15,6 +15,7 @@ import {
   updateDoc,
   writeBatch,
   type Unsubscribe,
+  type DocumentReference,
 } from 'firebase/firestore';
 import type {
   ActivityAction,
@@ -63,6 +64,17 @@ export function getSafeDisplayName(user: User): string {
 
 export function getSafePhotoUrl(user: User): string {
   return (user.photoURL ?? '').slice(0, FIELD_LIMITS.photoUrlMax);
+}
+
+async function commitDeletesInChunks(refs: DocumentReference[], chunkSize = 450): Promise<void> {
+  const uniqueRefs = Array.from(new Map(refs.map((ref) => [ref.path, ref])).values());
+  for (let index = 0; index < uniqueRefs.length; index += chunkSize) {
+    const batch = writeBatch(db);
+    for (const ref of uniqueRefs.slice(index, index + chunkSize)) {
+      batch.delete(ref);
+    }
+    await batch.commit();
+  }
 }
 
 export function parseBoard(id: string, data: Record<string, unknown>): Board {
@@ -561,32 +573,32 @@ export async function deleteBoardInFirestore(boardId: string, userUid: string): 
   const path = `boards/${boardId}`;
   try {
     const [tasksSnap, membersSnap, activitySnap] = await Promise.all([
-      getDocs(query(collection(db, 'boards', boardId, 'tasks'), limit(500))).catch(() => null),
-      getDocs(query(collection(db, 'boards', boardId, 'members'), limit(100))).catch(() => null),
-      getDocs(query(collection(db, 'boards', boardId, 'activity'), limit(100))).catch(() => null),
+      getDocs(collection(db, 'boards', boardId, 'tasks')),
+      getDocs(collection(db, 'boards', boardId, 'members')),
+      getDocs(collection(db, 'boards', boardId, 'activity')),
     ]);
 
-    const batch = writeBatch(db);
-    batch.delete(doc(db, 'boards', boardId));
-    batch.delete(doc(db, 'users', userUid, 'boardRefs', boardId));
+    const deleteRefs: DocumentReference[] = [
+      doc(db, 'users', userUid, 'boardRefs', boardId),
+      ...tasksSnap.docs.map((taskDoc) => taskDoc.ref),
+      ...membersSnap.docs.map((memberDoc) => memberDoc.ref),
+      ...activitySnap.docs.map((activityDoc) => activityDoc.ref),
+      ...membersSnap.docs.map((memberDoc) =>
+        doc(db, 'users', String(memberDoc.data().uid ?? memberDoc.id), 'boardRefs', boardId)
+      ),
+    ];
 
-    if (tasksSnap) {
-      for (const taskDoc of tasksSnap.docs) {
-        batch.delete(taskDoc.ref);
-      }
-    }
-    if (membersSnap) {
-      for (const memberDoc of membersSnap.docs) {
-        batch.delete(memberDoc.ref);
-      }
-    }
-    if (activitySnap) {
-      for (const actDoc of activitySnap.docs) {
-        batch.delete(actDoc.ref);
-      }
+    const commentSnapshots = await Promise.all(
+      tasksSnap.docs.map((taskDoc) => getDocs(collection(db, taskDoc.ref.path, 'comments')))
+    );
+    for (const commentsSnap of commentSnapshots) {
+      deleteRefs.push(...commentsSnap.docs.map((commentDoc) => commentDoc.ref));
     }
 
-    await batch.commit();
+    await commitDeletesInChunks(deleteRefs);
+    const finalBatch = writeBatch(db);
+    finalBatch.delete(doc(db, 'boards', boardId));
+    await finalBatch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -595,7 +607,10 @@ export async function deleteBoardInFirestore(boardId: string, userUid: string): 
 export async function removeBoardMember(boardId: string, memberUid: string): Promise<void> {
   const path = `boards/${boardId}/members/${memberUid}`;
   try {
-    await deleteDoc(doc(db, 'boards', boardId, 'members', memberUid));
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'boards', boardId, 'members', memberUid));
+    batch.delete(doc(db, 'users', memberUid, 'boardRefs', boardId));
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
